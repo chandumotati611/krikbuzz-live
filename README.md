@@ -25,3 +25,11 @@ Run npm test for the isolated embedded Postgres test and npm run build for TypeS
 ## AI usage log
 
 Day 1 — Codex scaffolded the API, schema, auth and integration test. No runtime model calls yet.
+
+## Live match
+
+The demo advances every 2.5 seconds. GET /api/matches returns a matches array with the current innings, score and seq. Connect to /ws?matchId=demo&since=SEQ using the snapshot sequence. Reconnect from the last contiguous sequence. GET /api/matches/demo/balls?since=SEQ returns all later balls. POST /api/matches/demo/simulate advances one delivery with an admin bearer token.
+
+Run `npm run test:ws-load` locally or set BASE_URL to the deployment origin. The test uses 50 fans, disconnects 10 for two deliveries and checks ordered replay and REST history. Remote latency measurement requires synchronized clocks.
+
+Day 2 — Codex implemented simulated deliveries, scoring, HTTP and WebSocket replay and load testing. Players are numbered by team. Simulated wickets are bowled and extras award one extra run.

@@ -1,6 +1,10 @@
 import { readFile } from 'node:fs/promises';
 import { sql, type SQL } from 'drizzle-orm';
 
+export interface Store extends Database {
+  transaction<T>(work: (tx: Database) => Promise<T>): Promise<T>;
+}
+
 export interface Database {
   execute(query: SQL): PromiseLike<{ rows: Record<string, unknown>[] }>;
 }

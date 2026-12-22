@@ -42,3 +42,6 @@ CREATE TABLE IF NOT EXISTS chat_messages (
   match_id text NOT NULL REFERENCES matches, user_id uuid NOT NULL REFERENCES users,
   text text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE matches ADD COLUMN IF NOT EXISTS state jsonb;
+ALTER TABLE balls ADD COLUMN IF NOT EXISTS score jsonb;

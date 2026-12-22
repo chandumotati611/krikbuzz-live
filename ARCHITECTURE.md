@@ -8,4 +8,8 @@ One API instance applies the initial SQL migration at startup. Tests use ephemer
 
 Users own predictions and chat messages. Matches track the next sequence and loop. Balls use a per-match sequence key across loops. Prediction uniqueness includes fan, match, loop, innings and over.
 
-Planned WebSocket replay will buffer incoming deliveries while reading persisted history. One process simplifies ordering but limits fan-out capacity.
+WebSocket replay buffers incoming deliveries while reading persisted history. One process simplifies ordering but limits fan-out capacity.
+
+The timer and admin steps share a queue. Each transaction locks its match, inserts a ball with its score and advances the saved state. An innings ends at the configured over limit, ten wickets or a successful chase. The final ball retains the closing score while the match snapshot moves to the next innings or loop.
+
+Sockets register before reading the latest committed sequence. Replay reads 256 rows at a time through that sequence, then drains buffered broadcasts and skips duplicates. Slow sockets exceeding 4 MB of queued output disconnect and can resume from their last contiguous sequence. Run a single server until shared fan-out and simulator ownership are implemented.

@@ -4,7 +4,8 @@ import { promisify } from 'node:util';
 import jwt from 'jsonwebtoken';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
-import type { Database } from './db.js';
+import { history, matches, since, simulator, type Ball } from './live.js';
+import type { Database, Store } from './db.js';
 
 const derive: (password: string, salt: string, size: number) => Promise<Buffer> = promisify(scrypt);
 const credentials = z.object({
@@ -29,7 +30,7 @@ export async function seedAdmin(db: Database, email?: string, password?: string)
   if (rows[0]?.role !== 'admin') throw new Error('Admin email already registered as fan');
 }
 
-export function createApp(db: Database, secret: string) {
+export function createApp(db: Store, secret: string, publish: (ball: Ball) => void = () => {}) {
   if (secret.length < 32) throw new Error('Set JWT_SECRET to at least 32 characters');
   const app = express();
   app.use(express.json({ limit: '16kb' }));
@@ -77,7 +78,20 @@ export function createApp(db: Database, secret: string) {
     }
     next();
   };
-  app.post('/api/matches/:id/simulate', requireUser(true), (_, res) => res.sendStatus(501));
+  const step = simulator(db, publish);
+  app.locals.step = step;
+  app.get('/api/matches', async (_, res) => res.json({ matches: await matches(db) }));
+  app.get('/api/matches/:id/balls', async (req, res) => {
+    const after = since(req.query.since ?? '0');
+    if (after < 0) return res.sendStatus(400);
+    if (!(await matches(db)).some(m => m.id === req.params.id)) return res.sendStatus(404);
+    res.json({ balls: await history(db, req.params.id, after) });
+  });
+  app.post('/api/matches/:id/simulate', requireUser(true), async (req, res) => {
+    const ball = await step(String(req.params.id));
+    if (!ball) return res.sendStatus(404);
+    res.json(ball);
+  });
 
   const handleError: ErrorRequestHandler = (err, _req, res, _next) => {
     res.status(err.status === 400 ? 400 : 500).json({ error: 'Request failed' });
