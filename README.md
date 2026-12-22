@@ -33,3 +33,14 @@ The demo advances every 2.5 seconds. GET /api/matches returns a matches array wi
 Run `npm run test:ws-load` locally or set BASE_URL to the deployment origin. The test uses 50 fans, disconnects 10 for two deliveries and checks ordered replay and REST history. Remote latency measurement requires synchronized clocks.
 
 Day 2 — Codex implemented simulated deliveries, scoring, HTTP and WebSocket replay and load testing. Players are numbered by team. Simulated wickets are bowled and extras award one extra run.
+
+## Predictions, chat and Ask
+
+Under `/api/matches/demo` the authenticated POST routes are:
+
+- `/predictions` accepts `{"innings":1,"over":2,"bucket":"6-10"}` for the next unstarted over. Overs start at 1. Duplicates and closed overs return 409. GET `/leaderboard` returns current-loop rankings.
+- `/chat` accepts `{"text":"Great ball!"}`. Five attempts per user per rolling ten seconds, including blocked messages. Abuse returns 422. GET `/chat` returns the last 50 messages.
+
+Public POST `/ask` accepts `{"question":"Who is the top scorer?"}`. Answers cover the current innings only. Try score, run rate, leading wicket taker, sixes, last over, runs needed and required rate. WebSocket event types include chat, leaderboard and commentary. Merge commentary by seq without advancing the ball cursor.
+
+Day 3 AI usage — Codex implemented and tested the integration with local doubles. Set GEMINI_API_KEY in .env for live model calls. Without it, chat uses a limited local filter, commentary uses delivery templates and Ask supports recognized phrases. With a configured key, unavailable moderation returns 503. Commentary uses a process-local cache by outcome and a default cap of 150 requests per UTC day per process. Restarting clears both. Live provider access remains unverified.

@@ -13,3 +13,7 @@ WebSocket replay buffers incoming deliveries while reading persisted history. On
 The timer and admin steps share a queue. Each transaction locks its match, inserts a ball with its score and advances the saved state. An innings ends at the configured over limit, ten wickets or a successful chase. The final ball retains the closing score while the match snapshot moves to the next innings or loop.
 
 Sockets register before reading the latest committed sequence. Replay reads 256 rows at a time through that sequence, then drains buffered broadcasts and skips duplicates. Slow sockets exceeding 4 MB of queued output disconnect and can resume from their last contiguous sequence. Run a single server until shared fan-out and simulator ownership are implemented.
+
+Prediction writes lock the same match row as deliveries. A completed over settles outstanding predictions in the delivery transaction, including extras. Incomplete overs remain unscored and excluded from rankings. Exact, adjacent and distant buckets earn 10, 3 and 0 points. The committed delivery broadcasts before leaderboard and commentary updates.
+
+Every delivery stores a fallback line. An asynchronous worker validates generated wording against the outcome before saving and broadcasting a replacement. Ask maps common questions directly or asks Gemini for a supported intent. Only application code computes statistics and formats answers from the current innings up to the snapshot sequence. Chat moderation precedes storage and broadcast. Rate windows and commentary caches are per process.

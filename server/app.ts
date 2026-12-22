@@ -1,10 +1,12 @@
+import { features, type Event } from './features.js';
+import { gemini } from './ai.js';
 import express, { type RequestHandler, type ErrorRequestHandler } from 'express';
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import jwt from 'jsonwebtoken';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { history, matches, since, simulator, type Ball } from './live.js';
+import { history, matches, since, simulator } from './live.js';
 import type { Database, Store } from './db.js';
 
 const derive: (password: string, salt: string, size: number) => Promise<Buffer> = promisify(scrypt);
@@ -30,7 +32,7 @@ export async function seedAdmin(db: Database, email?: string, password?: string)
   if (rows[0]?.role !== 'admin') throw new Error('Admin email already registered as fan');
 }
 
-export function createApp(db: Store, secret: string, publish: (ball: Ball) => void = () => {}) {
+export function createApp(db: Store, secret: string, publish: (event: Event) => void = () => {}, model = gemini()) {
   if (secret.length < 32) throw new Error('Set JWT_SECRET to at least 32 characters');
   const app = express();
   app.use(express.json({ limit: '16kb' }));
@@ -78,7 +80,7 @@ export function createApp(db: Store, secret: string, publish: (ball: Ball) => vo
     }
     next();
   };
-  const step = simulator(db, publish);
+  const step = simulator(db, features(app, db, requireUser(), publish, model));
   app.locals.step = step;
   app.get('/api/matches', async (_, res) => res.json({ matches: await matches(db) }));
   app.get('/api/matches/:id/balls', async (req, res) => {

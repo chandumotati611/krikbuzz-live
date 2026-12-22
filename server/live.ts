@@ -1,3 +1,4 @@
+import { settle } from './predictions.js';
 import { sql } from 'drizzle-orm';
 import type { Database, Store } from './db.js';
 import { fresh, play, score } from './cricket.js';
@@ -47,15 +48,18 @@ export function simulator(db: Store, publish: (ball: Ball) => void) {
       const over = Math.floor(state.legalBalls/6)+1;
       const innings = Number(m.current_innings);
       const [batting, fielding] = innings === 1 ? [m.team_a,m.team_b] : [m.team_b,m.team_a];
+      const commentary = wicket ? 'Bowled!' : extra ? extra+' — '+(bat+extras)+' total runs.' :
+        bat ? bat+(bat===1 ? ' run.' : ' runs.') : 'Dot ball.';
       const { rows: [row] } = await tx.execute(sql`
         INSERT INTO balls(match_id,seq,loop_number,innings,over_number,ball_in_over,is_legal,
-          runs_batter,runs_extra,extra_type,is_wicket,wicket_type,batter,bowler,score)
+          runs_batter,runs_extra,extra_type,is_wicket,wicket_type,batter,bowler,score,commentary)
         VALUES (${id},${m.next_seq},${m.current_loop},${innings},${over},${state.legalBalls%6+1},
           ${legal},${bat},${extras},${extra},${wicket},${wicket ? 'bowled' : null},
-          ${batting+' '+state.striker},${fielding+' '+(11-(over-1)%5)},${JSON.stringify(score(next))})
+          ${batting+' '+state.striker},${fielding+' '+(11-(over-1)%5)},${JSON.stringify(score(next))},${commentary})
         RETURNING *`);
       const ended = next.legalBalls >= Number(m.overs_per_innings)*6 || next.wickets >= 10 ||
         (innings === 2 && next.runs >= Number(m.target));
+      if (legal && next.legalBalls % 6 === 0) await settle(tx, id, Number(m.current_loop), innings, over);
       await tx.execute(sql`UPDATE matches SET next_seq=next_seq+1,
         current_loop=current_loop+${Number(ended && innings === 2)},
         current_innings=${ended ? 3-innings : innings},
