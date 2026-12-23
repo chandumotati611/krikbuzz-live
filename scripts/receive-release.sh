@@ -11,5 +11,5 @@ archive=$(mktemp)
 trap 'rm -f "$archive"' EXIT
 cat > "$archive"
 tar -tzf "$archive" >/dev/null
-tar -xzf "$archive"
+(umask 022 && tar -xzf "$archive")
 sh scripts/update.sh </dev/null
