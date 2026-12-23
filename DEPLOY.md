@@ -47,3 +47,26 @@ dc up -d --build --wait
 ```
 
 For application rollback extract the previous compatible source archive and rebuild. Keep the database volume and .env.production. Never use down -v on live data. After evaluation, back up first and review remaining VM, disk and address resources.
+
+## Existing VM update
+
+Upload the latest archive under a new filename. Preserve the old archive for rollback. From ~/krikbuzz extract the update and run `sh scripts/update.sh`. This keeps the existing environment, builds before restarting, backs up Postgres to the VM home directory, then tests internal and public routes. A failed latency test leaves the update running. Allow a short interruption during container replacement. Keep the backup private.
+
+AI_RPD and AI_RPM default to 100 requests per rolling day and 5 per minute across the Compose services. Set them within your actual AI Studio allowance. Background commentary and summaries together receive at most 20% of daily requests and require recent viewers. Chat returns 503 if moderation cannot run. Ask retains deterministic questions. Redis stores reservations in an append-only volume. Inspect the last day's reservations with `dc exec -T redis redis-cli ZCOUNT krikbuzz:ai "$(( $(date +%s) * 1000 - 86400000 ))" +inf`. These controls exclude other apps using the same project and do not cap token usage.
+
+Use synchronized clocks. The updated test reports handshake time, catch-up time, live end-to-end latency and server time from database creation to gateway serialization. Compare the VM and external runs before attributing delays to any one layer.
+
+## GitHub Actions deployment
+
+The Deploy Krikbuzz workflow runs only on a push to main, including a merged pull request. The production environment also limits deployments to main. It needs an encrypted DEPLOY_KEY secret and VM_HOST_KEY environment variable containing the server's public Ed25519 host key. The VM hostname and SSH user are set in .github/workflows/deploy.yml.
+
+One-time setup for the existing VM:
+
+1. Upload krikbuzz-actions.tar.gz with browser SSH. It contains only the public deployment key and two scripts. Recreate it locally with `tar czf krikbuzz-actions.tar.gz scripts/install-actions.sh scripts/receive-release.sh scripts/deploy.pub`.
+2. In VM SSH run `cd ~/krikbuzz && tar xzf ~/krikbuzz-actions.tar.gz && sh scripts/install-actions.sh`.
+3. Verify the displayed public host key matches VM_HOST_KEY in GitHub Settings → Environments → production. Never copy the private host key. If OS Login or GCE key management disables or replaces authorized_keys, the SSH step will fail. Check the VM's SSH policy before retrying.
+4. Push the reviewed changes to main. Check Actions → Deploy Krikbuzz. No manual dispatch or pull-request trigger is configured.
+
+The runner tests and builds the pushed revision, skips superseded commits, transfers the allowlisted archive over pinned SSH, and calls the existing backup and update script. The VM needs noninteractive sudo for Docker and SSH reachability from the runner. Keep .env.production on the VM. The deployment key only accepts the receiver command, but deploying arbitrary source is privileged. Protect main and review workflow, Compose and script changes. Revoke the deployment key by removing the krikbuzz-actions entry from the VM's authorized_keys and deleting DEPLOY_KEY on GitHub.
+
+The update performs internal and public hostname checks from the VM. The runner checks HTTPS health. A failed post-deploy check does not roll back the containers. Review logs and push a revert to main when needed.

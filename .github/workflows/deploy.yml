@@ -1,0 +1,51 @@
+name: Deploy Krikbuzz
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: production
+    concurrency:
+      group: krikbuzz-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Test and package the pushed revision
+        run: |
+          npm ci
+          npm test
+          sh scripts/package-release.sh
+      - name: Deploy to the existing VM
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
+          HOST_KEY: ${{ vars.VM_HOST_KEY }}
+          HOST: 34.100.216.46
+        run: |
+          set -euo pipefail
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" != "$GITHUB_SHA" ]]; then
+            echo "A newer push is queued. Skipping this revision."
+            exit 0
+          fi
+          test -n "$HOST_KEY" || { echo 'Missing production variable VM_HOST_KEY'; exit 1; }
+          umask 077
+          key="$RUNNER_TEMP/deploy_key"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" > "$key"
+          unset DEPLOY_KEY
+          printf '%s %s\n' "$HOST" "$HOST_KEY" > "$RUNNER_TEMP/known_hosts"
+          ssh -T -o BatchMode=yes -o ConnectTimeout=15 -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
+            -i "$key" "chandumotati611@$HOST" deploy < krikbuzz-release.tar.gz
+          curl -fsS --retry 5 --retry-all-errors --max-time 15 "https://$HOST.sslip.io/api/health" | jq -e '.status == "ok"'

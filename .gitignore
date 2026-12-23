@@ -10,3 +10,5 @@ dist/
 .demo-db/
 *.dump
 krikbuzz-release.tar.gz
+krikbuzz-update.tar.gz
+krikbuzz-actions.tar.gz

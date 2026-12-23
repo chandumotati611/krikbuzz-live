@@ -3,7 +3,7 @@ import type { Database } from './db.js';
 import { history, matches, type Ball } from './live.js';
 
 export type Model = (task: 'chat'|'ask'|'commentary'|'summary', prompt: string) => Promise<string>;
-export function gemini(): Model {
+export function gemini(reserve?: (task:string)=>Promise<boolean>): Model {
   const key = process.env.GEMINI_API_KEY;
   const model = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
   let day = '', calls = 0;
@@ -12,8 +12,10 @@ export function gemini(): Model {
     if (!key || Date.now() < retry[task]) return '';
     const today = new Date().toISOString().slice(0,10);
     if (day !== today) { day = today; calls = 0; }
-    if (task === 'commentary' && calls++ >= Number(process.env.MAX_DAILY_COMMENTARY_CALLS || 150)) return '';
+    if (task === 'commentary' && calls >= Number(process.env.MAX_DAILY_COMMENTARY_CALLS || 150)) return '';
     try {
+      if (reserve && !await reserve(task)) return '';
+      if (task === 'commentary') calls++;
       const response = await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent', {
         method: 'POST', headers: { 'x-goog-api-key': key, 'Content-Type':'application/json' },
         body: JSON.stringify({ contents:[{parts:[{text:prompt}]}], generationConfig:{temperature:0} }),

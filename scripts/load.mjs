@@ -1,3 +1,4 @@
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { once } from 'node:events';
 import { setTimeout as wait } from 'node:timers/promises';
 import WebSocket from 'ws';
@@ -32,44 +33,66 @@ if (!base) {
   base = 'http://127.0.0.1:' + server.address().port;
 }
 const read = async path => (await fetch(base + '/api/matches' + path)).json();
-const {seq} = (await read('')).matches.find(m => m.id === 'demo');
-const fans = Array.from({length:50}, (_,i) => ({last:seq,url:i%2 && alternate || base}));
-let worst = 0;
-function connect(fan, replayThrough = seq) {
-  const ws = new WebSocket(fan.url.replace(/^http/,'ws') + '/ws?matchId=demo&since=' + fan.last);
-  fan.ws = ws;
-  ws.on('message', data => {
-    const msg = JSON.parse(data);
-    if (msg.type !== 'ball') return;
-    assert.equal(msg.seq, fan.last+1);
+const latest = async () => (await read('')).matches.find(m=>m.id==='demo').seq;
+const seq = await latest();
+const fans = Array.from({length:50}, (_,i)=>({last:seq,url:i%2 && alternate || base}));
+const live=[], setup=[], replay=[];
+const delays=monitorEventLoopDelay({resolution:20}); delays.enable();
+const stages=[], arrivals=new Map();
+let failure;
+function connect(fan){
+  const started=Date.now();
+  const ws=new WebSocket(fan.url.replace(/^http/,'ws')+'/ws?matchId=demo&since='+fan.last,{handshakeTimeout:15000});
+  fan.ws=ws;
+  let opened;
+  ws.on('open',()=>{opened=Date.now();setup.push(opened-started)});
+  ws.on('error',e=>{failure=e});
+  ws.on('close',(code)=>{if(fan.ws===ws) failure=Error('Unexpected close '+code+' after '+fan.last)});
+  ws.on('message',data=>{
+    const msg=JSON.parse(data);
+    if(msg.type!=='ball')return;
+    assert.equal(msg.seq,fan.last+1);
     fan.last++;
-    if (msg.seq > replayThrough) worst = Math.max(worst, Date.now()-Date.parse(msg.createdAt));
+    const created=Date.parse(msg.createdAt);
+    assert(Number.isFinite(created));
+    if(created<opened) replay.push(Date.now()-opened);
+    else {
+      const ms=Date.now()-created; live.push(ms);
+      if(msg.gatewayAt) stages.push(msg.gatewayAt-created);
+      const times=arrivals.get(msg.seq)??[];times.push(ms);arrivals.set(msg.seq,times);
+    }
   });
   return once(ws,'open');
 }
-async function until(group, n) {
-  const end = Date.now()+15000;
-  while (group.some(f => f.last < n)) {
-    assert(Date.now()<end, 'Missing delivery');
+async function until(group,n){
+  const end=Date.now()+15000;
+  while(group.some(f=>f.last<n)){
+    if(failure)throw failure;
+    assert(Date.now()<end,'Missing delivery '+n+', slowest '+Math.min(...group.map(f=>f.last)));
     await wait(20);
   }
 }
-try {
-  await Promise.all(fans.map(f => connect(f)));
-  await until(fans, seq+2);
-  const offline = fans.slice(0,10);
-  offline.forEach(f => f.ws.close());
-  await until(fans.slice(10), seq+4);
-  await Promise.all(offline.map(f => connect(f, seq+4)));
-  await until(fans, seq+6);
-  const {balls} = await read('/demo/balls?since='+seq);
-  assert.deepEqual(balls.slice(0,6).map(b=>b.seq), Array.from({length:6},(_,i)=>seq+i+1));
-  console.log('50 fans, 10 replays, max live latency', worst, 'ms');
-  assert(worst<1000);
-} finally {
-  fans.forEach(f => f.ws?.terminate());
-  server?.close();
-  replica?.close();
-  buses.forEach(b=>b.close());
-  await pg?.close();
+try{
+  await Promise.all(fans.map(connect));
+  const start=await latest();
+  await until(fans,start+3);
+  const offline=fans.slice(0,10);
+  for(const f of offline){const ws=f.ws;f.ws=null;ws.close()}
+  const cutoff=Math.max(...fans.map(f=>f.last));
+  await until(fans.slice(10),cutoff+2);
+  await Promise.all(offline.map(connect));
+  const resumed=await latest();
+  await until(fans,resumed+3);
+  const {balls}=await read('/demo/balls?since='+seq);
+  assert.deepEqual(balls.slice(0,resumed+3-seq).map(b=>b.seq),Array.from({length:resumed+3-seq},(_,i)=>seq+i+1));
+  if(failure)throw failure;
+  live.sort((a,b)=>a-b);
+  console.log({clientLoopMaxMs:Math.round(delays.max/1e6),serverMaxMs:stages.length?Math.max(...stages):null,perBallMinMax:[...arrivals.values()].map(a=>[Math.min(...a),Math.max(...a)])});
+  console.log({clients:50,reconnects:10,live:live.length,handshakeMaxMs:Math.max(...setup),
+    replayMaxMs:Math.max(0,...replay),minMs:live[0],p95Ms:live[Math.floor(live.length*.95)],maxMs:live.at(-1)});
+  assert(live.length>=300 && live[0]>=0,'Check clock sync and sample size');
+  assert(live.at(-1)<1000,'Live delivery exceeded 1 second');
+}finally{
+  fans.forEach(f=>f.ws?.terminate());
+  server?.close();replica?.close();buses.forEach(b=>b.close());await pg?.close();
 }

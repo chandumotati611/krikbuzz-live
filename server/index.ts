@@ -1,3 +1,4 @@
+import { gemini } from './ai.js';
 import { bus } from './bus.js';
 import { start } from "./start.js";
 import { hub } from './hub.js';
@@ -16,6 +17,6 @@ if (primary) {
   await seedAdmin(db, ADMIN_EMAIL, ADMIN_PASSWORD);
 }
 const shared = process.env.REDIS_URL ? await bus(process.env.REDIS_URL, stream) : undefined;
-const app = createApp(db, JWT_SECRET, shared?.publish ?? stream.publish, undefined, shared?.limited);
+const app = createApp(db, JWT_SECRET, shared?.publish ?? stream.publish, gemini(shared?.reserve), shared?.limited);
 if (process.env.TRUST_PROXY === '1') app.set('trust proxy', 1);
 start(app, stream, Number(PORT || 4000), primary);
