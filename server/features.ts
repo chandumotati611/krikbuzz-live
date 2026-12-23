@@ -3,15 +3,16 @@ import { z } from 'zod';
 import { sql } from 'drizzle-orm';
 import type { Store } from './db.js';
 import type { Ball } from './live.js';
-import { allowed, ask, commentaryWorker, type Model } from './ai.js';
+import { allowed, ask, summarize, commentaryWorker, type Model } from './ai.js';
 import { leaderboard, predict, prediction } from './predictions.js';
 
-export type Event = Ball | {type:'chat'|'leaderboard'|'commentary';matchId:string;[field:string]:unknown};
-export function features(app: Express, db: Store, auth: RequestHandler, publish: (event:Event)=>void, model: Model) {
+export type Event = Ball | {type:'summary'|'chat'|'leaderboard'|'commentary';matchId:string;[field:string]:unknown};
+export function features(app: Express, db: Store, auth: RequestHandler, publish: (event:Event)=>void, model: Model, sharedLimit?: (key:string,max:number)=>Promise<boolean>) {
   const path = '/api/matches/:id';
   const comment = commentaryWorker(db, model);
   const windows = new Map<string,number[]>();
   function limited(key:string, max:number) {
+    if (sharedLimit) return sharedLimit(key,max);
     const now = Date.now();
     const recent = (windows.get(key) ?? []).filter(time=>time>now-10000);
     if (recent.length >= max) return true;
@@ -47,7 +48,7 @@ export function features(app: Express, db: Store, auth: RequestHandler, publish:
     const input = z.string().trim().min(1).max(400).safeParse(req.body?.text);
     if (!input.success) return res.sendStatus(400);
     const user = res.locals.userId;
-    if (limited('chat:'+user,5)) return res.sendStatus(429);
+    if (await limited('chat:'+user,5)) return res.sendStatus(429);
     const safe = await allowed(input.data,model);
     if (safe === null) return res.sendStatus(503);
     if (!safe) return res.status(422).json({error:'Message blocked'});
@@ -62,7 +63,7 @@ export function features(app: Express, db: Store, auth: RequestHandler, publish:
   app.post(path+'/ask',async(req,res)=>{
     const input = z.string().trim().min(1).max(300).safeParse(req.body?.question);
     if (!input.success) return res.sendStatus(400);
-    if (limited('ask:'+req.ip,10)) return res.sendStatus(429);
+    if (await limited('ask:'+req.ip,10)) return res.sendStatus(429);
     res.json({answer:await ask(db,String(req.params.id),input.data,model)});
   });
 
@@ -73,6 +74,8 @@ export function features(app: Express, db: Store, auth: RequestHandler, publish:
       void leaderboard(db,matchId,Number(ball.loop)).then(rows=>
         publish({type:'leaderboard',matchId,loop:ball.loop,leaderboard:rows})).catch(console.error);
     }
+    if (ball.ended) void summarize(db,ball,model).then(recap=>
+      publish({type:'summary',matchId,recap})).catch(console.error);
     void comment(ball).then(line=>{
       if (line) publish({type:'commentary',matchId,seq:ball.seq,commentary:line});
     }).catch(console.error);

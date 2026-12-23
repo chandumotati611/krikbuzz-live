@@ -54,6 +54,20 @@ Use Node 24+ and run `npm ci` then `npm run demo`. Open http://localhost:4000. T
 3. Pick a bucket under Predict. It locks immediately. Wait for the predicted over to finish and check the leaderboard.
 4. Open Chat in another window. Send a message and check both windows. Try “idiot” for a block. After a 10-second pause submit six messages within 10 seconds to trigger the limit.
 5. In Ask, select a question and press Send. Try tomorrow's weather for a refusal. In supported browsers allow microphone access, dictate a question, then send.
-6. Switch DevTools Network to Offline for ten seconds, then restore it. Compare the recovered feed with a second window. Reloading while offline is not supported.
+6. Switch DevTools Network to Offline for ten seconds, then restore it. Compare the recovered feed with a second window. After the first live delivery, reload while offline and open Scorecard. The saved innings should appear with the reconnecting label.
 
 Day 4 AI usage — Codex built the React client and exercised the main flow in mobile Chromium.
+
+## Offline scorecard
+
+Use localhost or HTTPS. After a successful online load, the service worker caches the app shell and bundled fonts. The most recent public demo score and up to 340 deliveries are saved locally. Chat, account data and API responses are excluded from the service worker cache. A fresh connection resumes from the saved sequence within the same loop. A new loop loads recent history.
+
+Run `npm run build`, `npx playwright install chromium` and `npm run test:offline` for the mobile Chromium reload and recovery check. Run `npm test` and `npm run test:ws-load` separately.
+
+Day 5 AI usage — Codex added offline recovery and isolated Gemini cooldowns by task. A synthetic friendly message passed through the live Gemini moderation adapter. The demo uses offline rules unless DEMO_AI=live.
+
+## Production
+
+Run `sh scripts/package-release.sh` to build and package the current working tree without Git history or local environment files. Follow [DEPLOY.md](DEPLOY.md). Use `TEST_REDIS_URL=redis://127.0.0.1:6379 npm run test:ws-load` with an isolated test Redis to split 50 clients across two local gateways.
+
+Day 5 continued — Codex prepared Caddy and Compose, shared Redis events and rate limits, and added three grounded highlights for the latest completed innings. Wicket push notifications are not implemented.

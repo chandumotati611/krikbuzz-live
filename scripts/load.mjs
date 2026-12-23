@@ -4,7 +4,8 @@ import WebSocket from 'ws';
 import assert from 'node:assert/strict';
 
 let base = process.env.BASE_URL;
-let server, pg;
+let server, pg, replica, alternate;
+const buses = [];
 if (!base) {
   const { PGlite } = await import('@electric-sql/pglite');
   const { drizzle } = await import('drizzle-orm/pglite');
@@ -16,16 +17,26 @@ if (!base) {
   const db = drizzle(pg);
   await migrate(db);
   const stream = hub(db);
-  server = start(createApp(db, 't'.repeat(32), stream.publish), stream, 0);
-  await once(server,'listening');
+  async function node(stream, primary) {
+    const shared = process.env.TEST_REDIS_URL ?
+      await (await import('../server/bus.ts')).bus(process.env.TEST_REDIS_URL, stream) : null;
+    if (shared) buses.push(shared);
+    return start(createApp(db, 't'.repeat(32), shared?.publish ?? stream.publish, undefined, shared?.limited), stream, 0, primary);
+  }
+  if (process.env.TEST_REDIS_URL) {
+    replica = await node(hub(db), false);
+    alternate = 'http://127.0.0.1:' + replica.address().port;
+  }
+  server = await node(stream, true);
+  if (!server.listening) await once(server,'listening');
   base = 'http://127.0.0.1:' + server.address().port;
 }
 const read = async path => (await fetch(base + '/api/matches' + path)).json();
 const {seq} = (await read('')).matches.find(m => m.id === 'demo');
-const fans = Array.from({length:50}, () => ({last:seq}));
+const fans = Array.from({length:50}, (_,i) => ({last:seq,url:i%2 && alternate || base}));
 let worst = 0;
 function connect(fan, replayThrough = seq) {
-  const ws = new WebSocket(base.replace(/^http/,'ws') + '/ws?matchId=demo&since=' + fan.last);
+  const ws = new WebSocket(fan.url.replace(/^http/,'ws') + '/ws?matchId=demo&since=' + fan.last);
   fan.ws = ws;
   ws.on('message', data => {
     const msg = JSON.parse(data);
@@ -58,5 +69,7 @@ try {
 } finally {
   fans.forEach(f => f.ws?.terminate());
   server?.close();
+  replica?.close();
+  buses.forEach(b=>b.close());
   await pg?.close();
 }

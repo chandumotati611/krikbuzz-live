@@ -1,7 +1,7 @@
 import { settle } from './predictions.js';
 import { sql } from 'drizzle-orm';
 import type { Database, Store } from './db.js';
-import { fresh, play, score } from './cricket.js';
+import { fresh, play, playerName, score } from './cricket.js';
 
 export function since(value: unknown) {
   return typeof value === 'string' && /^\d+$/.test(value) && Number.isSafeInteger(Number(value))
@@ -13,7 +13,7 @@ export async function matches(db: Database) {
   return rows.map(row => ({
     id: String(row.id), teamA: String(row.team_a), teamB: String(row.team_b),
     seq: Number(row.next_seq)-1, loop: Number(row.current_loop), innings: Number(row.current_innings),
-    target: row.target, oversPerInnings: Number(row.overs_per_innings), status: 'live',
+    recap: row.recap, target: row.target, oversPerInnings: Number(row.overs_per_innings), status: 'live',
     score: score((row.state as ReturnType<typeof fresh>) ?? fresh())
   }));
 }
@@ -26,7 +26,7 @@ export async function history(db: Database, id: string, after: number, until = N
 
 function format(row: Record<string, unknown>) {
   return {
-    type: 'ball', matchId: row.match_id, seq: Number(row.seq), loop: row.loop_number,
+    type: 'ball', ended: false, matchId: row.match_id, seq: Number(row.seq), loop: row.loop_number,
     innings: row.innings, over: row.over_number, ballInOver: row.ball_in_over,
     isLegal: row.is_legal, runsBatter: row.runs_batter, runsExtra: row.runs_extra,
     extraType: row.extra_type, isWicket: row.is_wicket, wicketType: row.wicket_type,
@@ -55,7 +55,7 @@ export function simulator(db: Store, publish: (ball: Ball) => void) {
           runs_batter,runs_extra,extra_type,is_wicket,wicket_type,batter,bowler,score,commentary)
         VALUES (${id},${m.next_seq},${m.current_loop},${innings},${over},${state.legalBalls%6+1},
           ${legal},${bat},${extras},${extra},${wicket},${wicket ? 'bowled' : null},
-          ${batting+' '+state.striker},${fielding+' '+(11-(over-1)%5)},${JSON.stringify(score(next))},${commentary})
+          ${playerName(String(batting), state.striker)},${playerName(String(fielding), 11-(over-1)%5)},${JSON.stringify(score(next))},${commentary})
         RETURNING *`);
       const ended = next.legalBalls >= Number(m.overs_per_innings)*6 || next.wickets >= 10 ||
         (innings === 2 && next.runs >= Number(m.target));
@@ -65,7 +65,7 @@ export function simulator(db: Store, publish: (ball: Ball) => void) {
         current_innings=${ended ? 3-innings : innings},
         target=${ended ? (innings === 1 ? next.runs+1 : null) : m.target},
         state=${JSON.stringify(ended ? fresh() : next)} WHERE id=${id}`);
-      return format(row);
+      return { ...format(row), ended };
     })).then(ball => {
       if (ball) publish(ball);
       return ball;

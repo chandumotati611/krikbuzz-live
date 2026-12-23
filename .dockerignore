@@ -9,3 +9,5 @@ dist/
 *.pem
 .git
 .demo-db/
+.vscode/
+*.dump

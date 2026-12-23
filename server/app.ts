@@ -32,7 +32,7 @@ export async function seedAdmin(db: Database, email?: string, password?: string)
   if (rows[0]?.role !== 'admin') throw new Error('Admin email already registered as fan');
 }
 
-export function createApp(db: Store, secret: string, publish: (event: Event) => void = () => {}, model = gemini()) {
+export function createApp(db: Store, secret: string, publish: (event: Event) => void = () => {}, model = gemini(), sharedLimit?: (key:string,max:number)=>Promise<boolean>) {
   if (secret.length < 32) throw new Error('Set JWT_SECRET to at least 32 characters');
   const app = express();
   app.use(express.json({ limit: '16kb' }));
@@ -81,7 +81,7 @@ export function createApp(db: Store, secret: string, publish: (event: Event) => 
     }
     next();
   };
-  const step = simulator(db, features(app, db, requireUser(), publish, model));
+  const step = simulator(db, features(app, db, requireUser(), publish, model, sharedLimit));
   app.locals.step = step;
   app.get('/api/matches', async (_, res) => res.json({ matches: await matches(db) }));
   app.get('/api/matches/:id/balls', async (req, res) => {

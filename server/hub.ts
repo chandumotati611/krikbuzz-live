@@ -6,8 +6,10 @@ import { history, matches, since } from './live.js';
 
 export function hub(db: Database) {
   const fans = new Set<(ball: Event) => void>();
+  let sockets: WebSocketServer | undefined;
   function attach(server: Server) {
     const ws = new WebSocketServer({ server, path: '/ws', maxPayload: 1024 });
+    sockets = ws;
     ws.on('connection', async (socket, req) => {
       const params = new URL(req.url!, 'http://localhost').searchParams;
       const id = params.get('matchId');
@@ -48,5 +50,5 @@ export function hub(db: Database) {
       }
     });
   }
-  return { attach, publish(ball: Event) { for (const fan of fans) fan(ball); } };
+  return { attach, disconnect() { sockets?.clients.forEach(socket => socket.terminate()); }, publish(ball: Event) { for (const fan of fans) fan(ball); } };
 }

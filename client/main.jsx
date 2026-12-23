@@ -71,12 +71,35 @@ function useTheme() {
   return { theme, toggle: () => setTheme(t => (t === 'dark' ? 'light' : 'dark')) }
 }
 
+if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  navigator.serviceWorker.register('/sw.js').catch(() => console.warn('Offline shell unavailable'))
+}
+
+const snapshotKey = 'krikbuzz:demo:v1'
+function readSnapshot() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(snapshotKey))
+    if (saved?.match?.id === 'demo' && saved.balls?.[0]?.seq === saved.match.seq) return saved
+  } catch { /* Browser storage can be disabled. */ }
+  return {}
+}
+
 function useFeed() {
-  const [match, setMatch] = useState()
-  const [balls, setBalls] = useState([])
+  const [saved] = useState(readSnapshot)
+  const [match, setMatch] = useState(saved.match)
+  const [balls, setBalls] = useState(saved.balls || [])
   const [online, setOnline] = useState(false)
   const [chat, setChat] = useState([])
   const [board, setBoard] = useState([])
+
+  useEffect(() => {
+    if (!online || !balls.length || balls[0].seq !== match?.seq) return
+    const timeout = setTimeout(() => {
+      try { localStorage.setItem(snapshotKey, JSON.stringify({ match, balls })) }
+      catch { /* Live updates still work without storage. */ }
+    }, 100)
+    return () => clearTimeout(timeout)
+  }, [match, balls, online])
 
   useEffect(() => {
     let ws, timer, closed = false, cursor, loop, retries = 0
@@ -91,7 +114,9 @@ function useFeed() {
       try {
         if (cursor === undefined) {
           const m = (await api('/matches')).matches.find(m => m.id === 'demo')
-          cursor = Math.max(0, m.seq - 340)
+          const resume = saved.match && saved.match.seq <= m.seq && saved.match.loop === m.loop
+          cursor = resume ? saved.match.seq : Math.max(0, m.seq - 340)
+          if (!resume) setBalls([])
           loop = m.loop
           setMatch(m)
         }
@@ -111,6 +136,8 @@ function useFeed() {
         }
         ws.onmessage = ({ data }) => {
           const b = JSON.parse(data)
+          if (b.type === 'summary') return setMatch(m =>
+            (m.recap?.seq || 0) < b.recap.seq ? {...m, recap:b.recap} : m)
           if (b.type === 'chat') return addChat([b])
           if (b.type === 'leaderboard' && b.loop === loop) return setBoard(b.leaderboard)
           if (b.type === 'commentary') {
@@ -765,7 +792,7 @@ function App() {
 
             {!online && (
               <p className="status-bar" role="status">
-                Reconnecting · showing last known score
+                Offline or reconnecting · last score {m.score.runs}/{m.score.wickets} at {m.score.overs} ov
               </p>
             )}
             {error && tab !== 'Chat' && (
@@ -795,6 +822,10 @@ function App() {
                   aria-labelledby="tab-live"
                   aria-hidden={tabIndex !== 0}
                 >
+                  {m.recap && <details className="recap">
+                    <summary>{m.recap.loop === m.loop ? 'Innings' : 'Previous match · Innings'} {m.recap.innings} highlights · {m.recap.score.runs}/{m.recap.score.wickets}</summary>
+                    {m.recap.highlights.map(line => <p key={line}>{line}</p>)}
+                  </details>}
                   <Live balls={balls} />
                 </section>
 

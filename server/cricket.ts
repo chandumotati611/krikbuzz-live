@@ -1,3 +1,39 @@
+export const ROSTERS: Record<string, readonly string[]> = {
+  India: [
+    'Rohit Sharma',
+    'Yashasvi Jaiswal',
+    'Virat Kohli',
+    'Suryakumar Yadav',
+    'Sanju Samson',
+    'Hardik Pandya',
+    'Ravindra Jadeja',
+    'Axar Patel',
+    'Kuldeep Yadav',
+    'Jasprit Bumrah',
+    'Mohammed Siraj',
+  ],
+  Australia: [
+    'Travis Head',
+    'David Warner',
+    'Mitchell Marsh',
+    'Glenn Maxwell',
+    'Marcus Stoinis',
+    'Matthew Wade',
+    'Cameron Green',
+    'Pat Cummins',
+    'Mitchell Starc',
+    'Adam Zampa',
+    'Josh Hazlewood'
+  ]
+};
+
+export function playerName(team: string, slot: number) {
+  const squad = ROSTERS[team];
+  if (!squad) return `${team} ${slot}`;
+  const index = Math.min(Math.max(Math.trunc(slot) - 1, 0), squad.length - 1);
+  return squad[index];
+}
+
 export const fresh = () => ({ runs: 0, wickets: 0, legalBalls: 0, striker: 1, partner: 2, freeHit: false });
 type State = ReturnType<typeof fresh>;
 type Extra = 'wide' | 'noball' | 'bye' | 'legbye' | null;

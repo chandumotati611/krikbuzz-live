@@ -7,6 +7,7 @@ import { migrate } from './db.js';
 import { createApp } from './app.js';
 import type { Event } from './features.js';
 import { points } from './predictions.js';
+import { ROSTERS } from './cricket.js';
 
 test('predict, settle, chat and grounded answers', async t => {
   const pg = new PGlite();
@@ -37,7 +38,8 @@ test('predict, settle, chat and grounded answers', async t => {
   await post('chat',{text:'Another'}).expect(429);
   assert.equal(events.filter(e=>e.type==='chat').length,4);
   assert(events.some(e=>e.type==='leaderboard'));
-  assert.match((await post('ask',{question:'Who is the top scorer?'})).body.answer,/Mumbai/);
+  const indiaPlayers = new RegExp(ROSTERS.India.join('|'));
+  assert.match((await post('ask',{question:'Who is the top scorer?'})).body.answer, indiaPlayers);
   assert.match((await post('ask',{question:'Tomorrow’s weather?'})).body.answer,/can't answer/);
 });
 

@@ -1287,3 +1287,7 @@ form button[data-slot='button'] {
     transition: none !important;
   }
 }
+
+.recap { margin: 12px 16px; padding: 12px; border: 1px solid #8294ab44; border-radius: 12px; font-size: 14px }
+.recap summary { cursor: pointer; font-weight: 600 }
+.recap p { margin: 8px 0 0 }

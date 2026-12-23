@@ -8,7 +8,8 @@
     "start": "node dist/index.js",
     "test": "tsx --test server/*.test.ts",
     "test:ws-load": "node --import tsx scripts/load.mjs",
-    "demo": "npm run build && node scripts/demo.mjs"
+    "demo": "npm run build && node scripts/demo.mjs",
+    "test:offline": "node scripts/offline.mjs"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "^5.3.1",
@@ -18,6 +19,7 @@
     "dotenv": "^18.0.10",
     "drizzle-orm": "^0.45.4",
     "express": "^5.3.0",
+    "ioredis": "^6.2.0",
     "jsonwebtoken": "^9.0.3",
     "lucide-react": "^1.95.0",
     "pg": "^8.23.1",

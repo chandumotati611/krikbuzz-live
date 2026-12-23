@@ -8,3 +8,5 @@ dist/
 *.log
 *.pem
 .demo-db/
+*.dump
+krikbuzz-release.tar.gz

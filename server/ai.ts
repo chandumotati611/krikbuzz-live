@@ -2,13 +2,14 @@ import { sql } from 'drizzle-orm';
 import type { Database } from './db.js';
 import { history, matches, type Ball } from './live.js';
 
-export type Model = (task: 'chat'|'ask'|'commentary', prompt: string) => Promise<string>;
+export type Model = (task: 'chat'|'ask'|'commentary'|'summary', prompt: string) => Promise<string>;
 export function gemini(): Model {
   const key = process.env.GEMINI_API_KEY;
   const model = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
-  let day = '', calls = 0, retry = 0;
+  let day = '', calls = 0;
+  const retry = { chat: 0, ask: 0, commentary: 0, summary: 0 };
   return async (task, prompt) => {
-    if (!key || Date.now() < retry) return '';
+    if (!key || Date.now() < retry[task]) return '';
     const today = new Date().toISOString().slice(0,10);
     if (day !== today) { day = today; calls = 0; }
     if (task === 'commentary' && calls++ >= Number(process.env.MAX_DAILY_COMMENTARY_CALLS || 150)) return '';
@@ -22,7 +23,7 @@ export function gemini(): Model {
       const data = await response.json();
       return data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
     } catch {
-      retry = Date.now()+60000;
+      retry[task] = Date.now()+60000;
       return '';
     }
   };
@@ -106,4 +107,33 @@ export async function ask(db: Database, id: string, question: string, model: Mod
   if (intent==='wickets' && !max) return 'No wickets this innings.';
   return [...totals].filter(([,n])=>n===max).map(([name])=>name).join(', ')+
     ' — '+max+(intent==='top' ? ' runs' : ' wickets')+' this innings.';
+}
+
+export async function summarize(db: Database, ball: Ball, model: Model) {
+  const {rows} = await db.execute(sql`SELECT batter, over_number, runs_batter, runs_extra
+    FROM balls WHERE match_id=${ball.matchId} AND loop_number=${ball.loop}
+    AND innings=${ball.innings} ORDER BY seq`);
+  const batting = new Map<string,number>(), overs = new Map<number,number>();
+  let sixes = 0, fours = 0;
+  for (const row of rows) {
+    const name = String(row.batter), over = Number(row.over_number), runs = Number(row.runs_batter);
+    batting.set(name,(batting.get(name)??0)+runs);
+    overs.set(over,(overs.get(over)??0)+runs+Number(row.runs_extra));
+    if (runs===4) fours++;
+    if (runs===6) sixes++;
+  }
+  const [name,runs] = [...batting].sort((a,b)=>b[1]-a[1])[0];
+  const [over,total] = [...overs].sort((a,b)=>b[1]-a[1])[0];
+  const s = ball.score as {runs:number;wickets:number;overs:string};
+  const facts = [
+    `Top score · ${name} (${runs})`, `Biggest over · ${total} runs in over ${over}`,
+    `Boundaries · ${fours} fours and ${sixes} sixes`, `Wickets lost · ${s.wickets}`
+  ];
+  const answer = await model('summary','Select the three most interesting innings highlights. Reply only with three distinct zero-based indices separated by commas. '+JSON.stringify(facts));
+  const ids = answer.replace(/\s/g,'').split(',');
+  const picks = ids.length===3 && new Set(ids).size===3 && ids.every(x=>/^[0-3]$/.test(x)) ? ids.map(Number) : [0,1,2];
+  const recap = {seq:ball.seq,loop:ball.loop,innings:ball.innings,score:s,highlights:picks.map(i=>facts[i])};
+  await db.execute(sql`UPDATE matches SET recap=${JSON.stringify(recap)}
+    WHERE id=${ball.matchId} AND coalesce((recap->>'seq')::bigint,0)<${ball.seq}`);
+  return recap;
 }

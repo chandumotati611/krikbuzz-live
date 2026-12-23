@@ -1,3 +1,4 @@
+import { summarize } from "./ai.js";
 import { fresh, play, score } from "./cricket.js";
 import { simulator, matches } from "./live.js";
 import test from 'node:test';
@@ -32,6 +33,11 @@ test('health, login and server-enforced roles', async t => {
   for (let seq = 2; seq <= 50; seq++) {
     const ball = await step('demo');
     assert.equal(ball?.seq, seq);
+    if (ball?.ended) {
+      const recap = await summarize(db,ball,async () => "2,0,1");
+      assert.equal(recap.highlights.length,3);
+      assert.match(recap.highlights[0],/Boundaries/);
+    }
     if (ball?.loop === 2) break;
   }
   assert.equal((await matches(db))[0].loop, 2);

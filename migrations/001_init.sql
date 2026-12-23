@@ -15,8 +15,10 @@ CREATE TABLE IF NOT EXISTS matches (
   next_seq bigint NOT NULL DEFAULT 1,
   target int
 );
-INSERT INTO matches (id, team_a, team_b) VALUES ('demo','Mumbai','Chennai')
+INSERT INTO matches (id, team_a, team_b) VALUES ('demo','India','Australia')
   ON CONFLICT DO NOTHING;
+UPDATE matches SET team_a='India', team_b='Australia'
+  WHERE id='demo' AND team_a='Mumbai' AND team_b='Chennai';
 
 CREATE TABLE IF NOT EXISTS balls (
   match_id text REFERENCES matches, seq bigint,
@@ -45,3 +47,4 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 
 ALTER TABLE matches ADD COLUMN IF NOT EXISTS state jsonb;
 ALTER TABLE balls ADD COLUMN IF NOT EXISTS score jsonb;
+ALTER TABLE matches ADD COLUMN IF NOT EXISTS recap jsonb;
