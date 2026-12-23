@@ -1,0 +1,1105 @@
+import { Button } from './ui/button'
+import { Input } from './ui/input'
+import '@fontsource-variable/dm-sans'
+import React, { useState, useEffect, useRef } from 'react'
+import { createRoot } from 'react-dom/client'
+import {
+  Target,
+  MessagesSquare,
+  Sparkles,
+  Mic,
+  Send,
+  UserRound,
+  Trophy,
+  Activity,
+  Zap,
+  X,
+  Sun,
+  Moon,
+  LogOut,
+  LogIn
+} from 'lucide-react'
+import './style.css'
+
+const path = '/matches/demo/'
+// Ordered by Problem Statement priority: M2/M3 Live (+ Scorecard/Graphs) -> M4 Predict -> M5 Chat -> M6 Ask
+const tabs = ['Live', 'Predict', 'Chat', 'Ask', 'Scorecard', 'Graphs']
+
+async function api(url, data) {
+  const token = JSON.parse(sessionStorage.session || 'null')?.token
+  const res = await fetch('/api' + url, {
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: 'Bearer ' + token } : {})
+    },
+    method: data ? 'POST' : 'GET',
+    body: JSON.stringify(data)
+  })
+  if (!res.ok) {
+    throw Error(
+      {
+        401: 'Check your login or sign in again.',
+        409: url.includes('signup')
+          ? 'Email already registered.'
+          : 'Over locked or already predicted.',
+        422: 'Message blocked. Keep it friendly.',
+        429: 'Slow down. Try again in 10 seconds.',
+        503: 'Moderation unavailable. Try again shortly.'
+      }[res.status] || 'Request failed. Check your input and retry.'
+    )
+  }
+  return res.json()
+}
+
+function useTheme() {
+  const [theme, setTheme] = useState(() => {
+    const attr = document.documentElement.dataset.theme
+    if (attr === 'light' || attr === 'dark') return attr
+    return window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
+  })
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    document.documentElement.classList.toggle('dark', theme === 'dark')
+    try {
+      localStorage.setItem('krikbuzz-theme', theme)
+    } catch {}
+    const meta = document.querySelector('meta[name="theme-color"]')
+    if (meta) meta.setAttribute('content', theme === 'dark' ? '#151d25' : '#ffffff')
+  }, [theme])
+
+  return { theme, toggle: () => setTheme(t => (t === 'dark' ? 'light' : 'dark')) }
+}
+
+function useFeed() {
+  const [match, setMatch] = useState()
+  const [balls, setBalls] = useState([])
+  const [online, setOnline] = useState(false)
+  const [chat, setChat] = useState([])
+  const [board, setBoard] = useState([])
+
+  useEffect(() => {
+    let ws, timer, closed = false, cursor, loop, retries = 0
+    function addChat(list) {
+      setChat(old =>
+        Array.from(new Map([...old, ...list].map(m => [m.id, m])).values())
+          .sort((a, b) => Number(b.id) - Number(a.id))
+          .slice(0, 50)
+      )
+    }
+    async function connect() {
+      try {
+        if (cursor === undefined) {
+          const m = (await api('/matches')).matches.find(m => m.id === 'demo')
+          cursor = Math.max(0, m.seq - 340)
+          loop = m.loop
+          setMatch(m)
+        }
+        if (closed) return
+        ws = new WebSocket(
+          (location.protocol === 'https:' ? 'wss' : 'ws') +
+            '://' +
+            location.host +
+            '/ws?matchId=demo&since=' +
+            cursor
+        )
+        ws.onopen = () => {
+          retries = 0
+          setOnline(true)
+          api(path + 'chat').then(r => addChat(r.messages)).catch(() => {})
+          api(path + 'leaderboard').then(r => setBoard(r.leaderboard)).catch(() => {})
+        }
+        ws.onmessage = ({ data }) => {
+          const b = JSON.parse(data)
+          if (b.type === 'chat') return addChat([b])
+          if (b.type === 'leaderboard' && b.loop === loop) return setBoard(b.leaderboard)
+          if (b.type === 'commentary') {
+            return setBalls(old =>
+              old.map(x => (x.seq === b.seq ? { ...x, commentary: b.commentary } : x))
+            )
+          }
+          if (b.type !== 'ball' || b.seq <= cursor) return
+          if (b.seq !== cursor + 1) return ws.close()
+          cursor = b.seq
+          if (b.loop < loop) return
+          if (b.loop !== loop) {
+            loop = b.loop
+            setBoard([])
+          }
+          setMatch(m =>
+            b.seq < m.seq
+              ? m
+              : {
+                  ...m,
+                  ...b,
+                  target: b.innings === 1 ? null : m.innings === 1 ? m.score.runs + 1 : m.target
+                }
+          )
+          setBalls(old => [b, ...old].filter(x => x.loop === b.loop).slice(0, 340))
+        }
+        ws.onclose = retry
+      } catch {
+        retry()
+      }
+    }
+    function retry() {
+      setOnline(false)
+      if (!closed) {
+        timer = setTimeout(connect, Math.min(8000, 500 * 2 ** retries++) + Math.random() * 400)
+      }
+    }
+    const offline = () => {
+      setOnline(false)
+      ws?.close()
+    }
+    window.addEventListener('offline', offline)
+    connect()
+    return () => {
+      closed = true
+      window.removeEventListener('offline', offline)
+      clearTimeout(timer)
+      ws?.close()
+    }
+  }, [])
+
+  return { match, balls, online, chat, board }
+}
+
+function badge(b) {
+  const n = b.runsBatter + b.runsExtra
+  return b.isWicket
+    ? 'W'
+    : b.extraType
+      ? n + { wide: 'wd', noball: 'nb', bye: 'b', legbye: 'lb' }[b.extraType]
+      : n
+}
+
+function Dot({ ball }) {
+  const label = badge(ball)
+  return <b className={'dot d' + label}>{label}</b>
+}
+
+const total = balls => balls.reduce((n, x) => n + x.runsExtra + x.runsBatter, 0)
+
+function Score({ m, balls, first, openOvers }) {
+  const s = m.score
+  const last = balls[0]
+  const recent = balls.filter(x => x.over === last?.over).reverse()
+  const chasing = m.innings === 2
+
+  function team(name, score) {
+    return (
+      <div>
+        <small>{name}</small>
+        <div>
+          {score ? (
+            <>
+              <strong>
+                {score.runs}-{score.wickets}
+              </strong>{' '}
+              <span>({score.overs})</span>
+            </>
+          ) : (
+            <span>Yet to bat</span>
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <section className="hero" aria-live="polite">
+      <div className="teams">
+        {team(m.teamA, chasing ? first : s)}
+        <Zap fill="currentColor" />
+        {team(m.teamB, chasing ? s : null)}
+      </div>
+      <div className="rates">
+        {chasing
+          ? m.teamB + ' need ' + Math.max(0, m.target - s.runs) + ' from ' + (m.oversPerInnings * 6 - s.legalBalls) + ' balls'
+          : m.teamA + ' batting first'}
+        <span>CRR {s.runRate.toFixed(2)}</span>
+      </div>
+      <div className="over">
+        Over {last?.over || 1}
+        <div>
+          {recent.map(x => (
+            <Dot key={x.seq} ball={x} />
+          ))}
+          {Array.from({ length: Math.max(0, 6 - recent.filter(x => x.isLegal).length) }, (_, i) => (
+            <i key={i} />
+          ))}
+        </div>
+        = {total(recent)}
+        <Button variant="ghost" onClick={openOvers}>
+          Overs ›
+        </Button>
+      </div>
+    </section>
+  )
+}
+
+function Graphs({ balls }) {
+  if (!balls.length) {
+    return (
+      <article>
+        <p role="status">Waiting for deliveries to chart…</p>
+      </article>
+    )
+  }
+  const byOver = new Map()
+  for (const b of balls) {
+    if (!byOver.has(b.over)) byOver.set(b.over, [])
+    byOver.get(b.over).push(b)
+  }
+  const overs = [...byOver.values()].sort((a, b) => a[0].over - b[0].over)
+  const peak = Math.max(10, ...overs.map(total))
+  const chronological = balls.slice().reverse()
+  const runs = Math.max(1, balls[0]?.score.runs || 0)
+
+  return (
+    <article>
+      <h3>
+        Runs per over<small>Current innings</small>
+      </h3>
+      <div className="bars">
+        {overs.map(o => (
+          <div key={o[0].over}>
+            <span style={{ height: (110 * total(o)) / peak }}>
+              <b>{total(o)}</b>
+            </span>
+            <small>{o[0].over}</small>
+          </div>
+        ))}
+      </div>
+      <h3>
+        Worm<small>{balls[0]?.score.runs || 0} runs</small>
+      </h3>
+      <svg className="worm" viewBox="0 0 320 120" role="img" aria-label="Cumulative runs by delivery">
+        <polyline
+          fill="none"
+          stroke="var(--worm)"
+          strokeWidth="2.2"
+          points={
+            '0,116 ' +
+            chronological
+              .map((x, i) => (320 * (i + 1)) / balls.length + ',' + (116 - (110 * x.score.runs) / runs))
+              .join(' ')
+          }
+        />
+      </svg>
+      <div className="between">
+        <small>Start</small>
+        <small>{balls[0]?.score.overs} ov</small>
+      </div>
+    </article>
+  )
+}
+
+function Card({ balls }) {
+  if (!balls.length) {
+    return (
+      <article>
+        <p role="status">No deliveries recorded this innings yet.</p>
+      </article>
+    )
+  }
+  const byBatter = new Map()
+  for (const b of balls) {
+    if (!byBatter.has(b.batter)) byBatter.set(b.batter, [])
+    byBatter.get(b.batter).push(b)
+  }
+  const grouped = [...byBatter.entries()].reverse()
+
+  return (
+    <article>
+      <h3>
+        Batting<small>Current innings</small>
+      </h3>
+      <table>
+        <thead>
+          <tr>
+            {['Batter', 'R', 'B', '4s', '6s', 'SR'].map(h => (
+              <th key={h}>{h}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {grouped.map(([name, list]) => {
+            const runs = list.reduce((n, x) => n + x.runsBatter, 0)
+            const faced = list.filter(x => x.extraType !== 'wide').length
+            return (
+              <tr key={name}>
+                <td>
+                  {name}
+                  {!list.some(x => x.isWicket) && ' *'}
+                </td>
+                <td>{runs}</td>
+                <td>{faced}</td>
+                <td>{list.filter(x => x.runsBatter === 4).length}</td>
+                <td>{list.filter(x => x.runsBatter === 6).length}</td>
+                <td>{faced ? ((runs * 100) / faced).toFixed(1) : '–'}</td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+      <p>Extras · {balls.reduce((n, b) => n + b.runsExtra, 0)}</p>
+    </article>
+  )
+}
+
+function Live({ balls }) {
+  const last = balls[0]
+  if (!last) {
+    return (
+      <article>
+        <p role="status">Waiting for the first ball…</p>
+      </article>
+    )
+  }
+  const runs = balls.filter(x => x.batter === last.batter).reduce((n, x) => n + x.runsBatter, 0)
+  return (
+    <>
+      <article className="players">
+        <div>
+          <small>LAST BATTER</small>
+          <b>
+            {last.batter} · {runs} {runs === 1 ? 'run' : 'runs'}
+          </b>
+        </div>
+        <div>
+          <small>BOWLER</small>
+          <b>{last.bowler}</b>
+        </div>
+      </article>
+      <article>
+        <h3>
+          <Activity />
+          Ball by ball <small>Latest first</small>
+        </h3>
+        {balls.map((x, i) => (
+          <div className={'delivery' + (!i ? ' latest' : '')} key={x.seq}>
+            <span>
+              {x.over - 1}.{x.ballInOver}
+            </span>
+            <Dot ball={x} />
+            <div>
+              <small>
+                {x.bowler} to {x.batter}
+              </small>
+              <p>{x.commentary}</p>
+            </div>
+            {!i && <Zap size={15} />}
+          </div>
+        ))}
+      </article>
+    </>
+  )
+}
+
+function formatTime(value) {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+}
+
+function initials(name) {
+  return String(name || 'F')
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map(p => p[0]?.toUpperCase() || '')
+    .join('')
+}
+
+function ChatPanel({ chat, user, busy, error, onSend, onSignIn, isActive }) {
+  const [text, setText] = useState('')
+  const scrollRef = useRef()
+  const stickRef = useRef(true)
+  const sentIdsRef = useRef(new Set())
+  const ordered = [...chat].reverse()
+
+  function onScroll() {
+    const el = scrollRef.current
+    if (!el) return
+    stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 72
+  }
+
+  useEffect(() => {
+    const el = scrollRef.current
+    if (el && (stickRef.current || isActive)) {
+      el.scrollTop = el.scrollHeight
+    }
+  }, [chat.length, isActive])
+
+  function submit(e) {
+    e.preventDefault()
+    const clean = text.trim()
+    if (!clean || busy) return
+    onSend(clean, id => {
+      if (id !== undefined) sentIdsRef.current.add(String(id))
+      setText('')
+      stickRef.current = true
+    })
+  }
+
+  return (
+    <article className="chat-card" aria-label="Fan chat">
+      <div className="chat-head">
+        <h3>
+          <MessagesSquare />
+          Fan chat
+        </h3>
+        <div className="chat-pills">
+          <span className="chat-pill">{chat.length} msgs</span>
+          <span className="chat-pill">5 / 10s</span>
+        </div>
+      </div>
+
+      <div className="chat-scroll" ref={scrollRef} onScroll={onScroll} role="log" aria-live="polite">
+        {ordered.length ? (
+          ordered.map(x => {
+            const mine = Boolean(user && (sentIdsRef.current.has(String(x.id)) || x.name === user.name))
+            return (
+              <div className={'chat-row' + (mine ? ' mine' : '')} key={x.id}>
+                {!mine && (
+                  <span className="chat-avatar" aria-hidden="true">
+                    {initials(x.name)}
+                  </span>
+                )}
+                <div className="chat-bubble">
+                  <div className="chat-bubble-meta">
+                    <b>{mine ? 'You' : x.name}</b>
+                    {x.createdAt && <time>{formatTime(x.createdAt)}</time>}
+                  </div>
+                  <p>{x.text}</p>
+                </div>
+              </div>
+            )
+          })
+        ) : (
+          <div className="chat-empty">
+            <MessagesSquare size={26} />
+            <p>Be the first to cheer!</p>
+            <small>Messages update live for everyone watching.</small>
+          </div>
+        )}
+      </div>
+
+      <div className="chat-footer">
+        {error && (
+          <p className="alert-bar chat-alert" role="alert">
+            {error}
+          </p>
+        )}
+        {user ? (
+          <>
+            <form className="chat-composer" onSubmit={submit}>
+              <Input
+                aria-label="Message"
+                maxLength={400}
+                required
+                placeholder="Type a message…"
+                value={text}
+                onChange={e => setText(e.target.value)}
+              />
+              <Button
+                className="chat-send"
+                type="submit"
+                size="icon"
+                disabled={busy || !text.trim()}
+                aria-label="Send message"
+              >
+                <Send size={16} />
+              </Button>
+            </form>
+            <div className="chat-hint">
+              <span>Moderated live · keep it friendly</span>
+              {text.length > 280 && <span>{text.length}/400</span>}
+            </div>
+          </>
+        ) : (
+          <div className="chat-signin">
+            <span>Sign in to join the fan chat.</span>
+            <Button type="button" size="sm" onClick={onSignIn}>
+              Sign in
+            </Button>
+          </div>
+        )}
+      </div>
+    </article>
+  )
+}
+
+const Speech = window.SpeechRecognition || window.webkitSpeechRecognition
+
+function App() {
+  const { theme, toggle: toggleTheme } = useTheme()
+  const { match: m, balls: history, online, chat, board } = useFeed()
+  const balls = history.filter(x => x.innings === m?.innings)
+  const first = history.find(x => x.innings === 1)?.score
+
+  const [tabIndex, setTabIndex] = useState(0)
+  const [prevTabIndex, setPrevTabIndex] = useState(0)
+  const [settling, setSettling] = useState(false)
+  const [dragX, setDragX] = useState(0)
+  const [dragging, setDragging] = useState(false)
+
+  const [user, setUser] = useState(() => JSON.parse(sessionStorage.session || 'null')?.user)
+  const [signup, setSignup] = useState(false)
+  const dialog = useRef()
+  const viewportRef = useRef()
+  const tabRefs = useRef([])
+  const settleTimerRef = useRef()
+  const gestureRef = useRef({ active: false, lock: null, x: 0, y: 0, dx: 0, t: 0, width: 360 })
+
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [question, setQuestion] = useState('')
+  const [answer, setAnswer] = useState('')
+  const [pick, setPick] = useState('')
+  const [listening, setListening] = useState(false)
+
+  const tab = tabs[tabIndex]
+
+  function selectTab(nextIndex) {
+    const clamped = Math.max(0, Math.min(tabs.length - 1, nextIndex))
+    if (clamped !== tabIndex) {
+      setPrevTabIndex(tabIndex)
+      setSettling(true)
+      clearTimeout(settleTimerRef.current)
+      settleTimerRef.current = setTimeout(() => setSettling(false), 320)
+      setError('')
+    }
+    setTabIndex(clamped)
+    setDragX(0)
+    setDragging(false)
+    tabRefs.current[clamped]?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' })
+  }
+
+  useEffect(() => () => clearTimeout(settleTimerRef.current), [])
+
+  function panelClass(idx) {
+    if (idx === tabIndex) return 'swipe-panel'
+    const keepVisible = dragging || (settling && idx === prevTabIndex)
+    return 'swipe-panel ' + (keepVisible ? 'peeking' : 'collapsed')
+  }
+
+  function onTouchStart(e) {
+    if (e.touches.length !== 1) return
+    if (e.target.closest?.('input, textarea, .over div, .bars')) return
+    const touch = e.touches[0]
+    gestureRef.current = {
+      active: true,
+      lock: null,
+      x: touch.clientX,
+      y: touch.clientY,
+      dx: 0,
+      t: performance.now(),
+      width: viewportRef.current?.offsetWidth || window.innerWidth || 360
+    }
+  }
+
+  function onTouchMove(e) {
+    const g = gestureRef.current
+    if (!g.active || e.touches.length !== 1) return
+    const touch = e.touches[0]
+    const dx = touch.clientX - g.x
+    const dy = touch.clientY - g.y
+    if (!g.lock) {
+      if (Math.hypot(dx, dy) < 8) return
+      g.lock = Math.abs(dx) > Math.abs(dy) * 1.15 ? 'x' : 'y'
+      if (g.lock === 'x') setDragging(true)
+    }
+    if (g.lock !== 'x') return
+    g.dx = dx
+    const atEdge = (tabIndex === 0 && dx > 0) || (tabIndex === tabs.length - 1 && dx < 0)
+    setDragX(atEdge ? dx * 0.25 : dx)
+  }
+
+  function onTouchEnd() {
+    const g = gestureRef.current
+    if (!g.active) return
+    g.active = false
+    if (g.lock !== 'x') {
+      setDragging(false)
+      setDragX(0)
+      return
+    }
+    const elapsed = Math.max(1, performance.now() - g.t)
+    const velocity = g.dx / elapsed
+    const threshold = g.width * 0.22
+    if (g.dx < -threshold || velocity < -0.35) {
+      selectTab(tabIndex + 1)
+    } else if (g.dx > threshold || velocity > 0.35) {
+      selectTab(tabIndex - 1)
+    } else {
+      setDragging(false)
+      setDragX(0)
+    }
+  }
+
+  function onTabKeyDown(e) {
+    if (e.key === 'ArrowRight') {
+      e.preventDefault()
+      selectTab((tabIndex + 1) % tabs.length)
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault()
+      selectTab((tabIndex - 1 + tabs.length) % tabs.length)
+    }
+  }
+
+  async function run(fn) {
+    setBusy(true)
+    setError('')
+    try {
+      await fn()
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function auth(e) {
+    e.preventDefault()
+    const data = Object.fromEntries(new FormData(e.target))
+    run(async () => {
+      const r = await api('/auth/' + (signup ? 'signup' : 'login'), data)
+      sessionStorage.session = JSON.stringify(r)
+      setUser(r.user)
+      dialog.current.close()
+    })
+  }
+
+  function voice() {
+    const mic = new Speech()
+    mic.lang = 'en-IN'
+    mic.onresult = e => setQuestion(e.results[0][0].transcript)
+    mic.onerror = () => setError('Microphone unavailable. Type your question instead.')
+    mic.onend = () => setListening(false)
+    mic.start()
+    setListening(true)
+  }
+
+  const last = balls[0]
+  const next = (last?.over || 0) + 1
+  const over = next > m?.oversPerInnings ? 1 : next
+  const innings = (m?.innings || 1) + Number(next > m?.oversPerInnings)
+  const key = [user?.id, m?.loop, innings, over].join('-')
+  const choice = sessionStorage[key]
+  const openAuth = (createMode = false) => {
+    setError('')
+    setSignup(Boolean(createMode))
+    dialog.current.showModal()
+  }
+  const login = (
+    <Button type="button" className="cta-btn" onClick={() => openAuth(false)}>
+      <LogIn size={16} />
+      Sign in to {tab.toLowerCase()}
+    </Button>
+  )
+
+  return (
+    <>
+      <header>
+        <div className="between">
+          <b className="brand">
+            <Zap fill="currentColor" />
+            {m ? `${m.teamA.slice(0, 3).toUpperCase()} vs ${m.teamB.slice(0, 3).toUpperCase()}, T20` : 'Krikbuzz'}
+          </b>
+          <small className={online ? 'on' : ''}>● {online ? 'LIVE' : 'CONNECTING'}</small>
+          <div className="header-actions">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="icon-toggle"
+              onClick={toggleTheme}
+              aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+              title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+            >
+              {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+            </Button>
+            <Button
+              type="button"
+              variant={user ? 'outline' : 'default'}
+              size="sm"
+              className={user ? 'user-trigger signed-in' : 'user-trigger signed-out'}
+              onClick={() => openAuth(false)}
+            >
+              <UserRound size={14} />
+              <span>{user?.name || 'Sign in'}</span>
+            </Button>
+          </div>
+        </div>
+      </header>
+
+      <main>
+        {m ? (
+          <>
+            <nav role="tablist" aria-label="Match sections" onKeyDown={onTabKeyDown}>
+              {tabs.map((name, idx) => (
+                <Button
+                  key={name}
+                  ref={el => {
+                    tabRefs.current[idx] = el
+                  }}
+                  type="button"
+                  role="tab"
+                  variant="ghost"
+                  id={`tab-${name.toLowerCase()}`}
+                  aria-controls={`panel-${name.toLowerCase()}`}
+                  aria-selected={idx === tabIndex}
+                  tabIndex={idx === tabIndex ? 0 : -1}
+                  onClick={() => selectTab(idx)}
+                >
+                  {name}
+                </Button>
+              ))}
+            </nav>
+
+            <Score m={m} balls={balls} first={first} openOvers={() => selectTab(5)} />
+
+            {!online && (
+              <p className="status-bar" role="status">
+                Reconnecting · showing last known score
+              </p>
+            )}
+            {error && tab !== 'Chat' && (
+              <p className="alert-bar" role="alert">
+                {error}
+              </p>
+            )}
+
+            <div
+              className="swipe-viewport"
+              ref={viewportRef}
+              onTouchStart={onTouchStart}
+              onTouchMove={onTouchMove}
+              onTouchEnd={onTouchEnd}
+              onTouchCancel={onTouchEnd}
+            >
+              <div
+                className={'swipe-track' + (dragging ? ' dragging' : '')}
+                style={{
+                  transform: `translate3d(calc(${-tabIndex * 100}% + ${dragX}px), 0, 0)`
+                }}
+              >
+                <section
+                  className={panelClass(0)}
+                  role="tabpanel"
+                  id="panel-live"
+                  aria-labelledby="tab-live"
+                  aria-hidden={tabIndex !== 0}
+                >
+                  <Live balls={balls} />
+                </section>
+
+                <section
+                  className={panelClass(1)}
+                  role="tabpanel"
+                  id="panel-predict"
+                  aria-labelledby="tab-predict"
+                  aria-hidden={tabIndex !== 1}
+                >
+                  <article>
+                    <h3>
+                      <Target />
+                      Predict the over
+                    </h3>
+                    {innings > 2 ? (
+                      <p>Predictions reopen next match.</p>
+                    ) : (
+                      <>
+                        <p>
+                          Innings {innings} · How many runs in over {over}?
+                        </p>
+                        <small>Exact +10 pts · Adjacent +3 pts</small>
+                        <div className="choices">
+                          {['0-5', '6-10', '11+'].map(bucket => (
+                            <Button
+                              key={bucket}
+                              type="button"
+                              aria-pressed={choice === bucket}
+                              disabled={!online || busy || !!choice}
+                              onClick={() =>
+                                user
+                                  ? run(async () => {
+                                      await api(path + 'predictions', { innings, over, bucket })
+                                      sessionStorage[key] = bucket
+                                      setPick('Over ' + over + ' · ' + bucket + ' runs locked in')
+                                    })
+                                  : openAuth(false)
+                              }
+                            >
+                              {bucket}
+                            </Button>
+                          ))}
+                        </div>
+                        {!user ? (
+                          login
+                        ) : (
+                          <p role="status">
+                            {pick || (choice ? 'Prediction saved' : 'Choose once before the over starts.')}
+                          </p>
+                        )}
+                      </>
+                    )}
+                  </article>
+                  <article>
+                    <h3>
+                      <Trophy />
+                      Leaderboard
+                    </h3>
+                    {board.length ? (
+                      board.map((x, i) => (
+                        <p className="between board-row" key={x.userId}>
+                          <span>
+                            <span className="rank-num">{i + 1}</span>
+                            {x.name}
+                          </span>
+                          <b>{x.points} pts</b>
+                        </p>
+                      ))
+                    ) : (
+                      <p>No scored predictions yet.</p>
+                    )}
+                  </article>
+                </section>
+
+                <section
+                  className={panelClass(2)}
+                  role="tabpanel"
+                  id="panel-chat"
+                  aria-labelledby="tab-chat"
+                  aria-hidden={tabIndex !== 2}
+                >
+                  <ChatPanel
+                    chat={chat}
+                    user={user}
+                    busy={busy}
+                    error={tab === 'Chat' ? error : ''}
+                    isActive={tabIndex === 2}
+                    onSignIn={() => openAuth(false)}
+                    onSend={(message, onSuccess) =>
+                      run(async () => {
+                        const created = await api(path + 'chat', { text: message })
+                        onSuccess(created?.id)
+                      })
+                    }
+                  />
+                </section>
+
+                <section
+                  className={panelClass(3)}
+                  role="tabpanel"
+                  id="panel-ask"
+                  aria-labelledby="tab-ask"
+                  aria-hidden={tabIndex !== 3}
+                >
+                  <article>
+                    <h3>
+                      <Sparkles />
+                      Ask the match
+                    </h3>
+                    <small>Answers strictly from this innings&apos; stored data</small>
+                    <form
+                      onSubmit={e => {
+                        e.preventDefault()
+                        run(async () => setAnswer((await api(path + 'ask', { question })).answer))
+                      }}
+                    >
+                      <Input
+                        aria-label="Question"
+                        required
+                        maxLength={300}
+                        placeholder={listening ? 'Listening…' : 'Ask about the match'}
+                        value={question}
+                        onChange={e => setQuestion(e.target.value)}
+                      />
+                      {Speech && (
+                        <Button
+                          type="button"
+                          size="icon"
+                          variant="outline"
+                          aria-label="Voice input"
+                          disabled={listening}
+                          onClick={voice}
+                        >
+                          <Mic size={16} />
+                        </Button>
+                      )}
+                      <Button type="submit" size="icon" disabled={busy} aria-label="Ask question">
+                        <Send size={16} />
+                      </Button>
+                    </form>
+                    {(busy || answer) && (
+                      <p className="answer-box" role="status">
+                        {busy ? 'Checking match data…' : answer}
+                      </p>
+                    )}
+                    <div className="chips">
+                      {[
+                        'Who is the top scorer?',
+                        'How many sixes?',
+                        'What happened in the last over?'
+                      ].map(q => (
+                        <Button
+                          key={q}
+                          type="button"
+                          className="chip"
+                          onClick={() => setQuestion(q)}
+                        >
+                          {q}
+                        </Button>
+                      ))}
+                    </div>
+                  </article>
+                </section>
+
+                <section
+                  className={panelClass(4)}
+                  role="tabpanel"
+                  id="panel-scorecard"
+                  aria-labelledby="tab-scorecard"
+                  aria-hidden={tabIndex !== 4}
+                >
+                  <Card balls={balls} />
+                </section>
+
+                <section
+                  className={panelClass(5)}
+                  role="tabpanel"
+                  id="panel-graphs"
+                  aria-labelledby="tab-graphs"
+                  aria-hidden={tabIndex !== 5}
+                >
+                  <Graphs balls={balls} />
+                </section>
+              </div>
+            </div>
+          </>
+        ) : (
+          <article>
+            <p role="status">Connecting to the match… Retrying automatically.</p>
+          </article>
+        )}
+      </main>
+
+      <dialog ref={dialog} className="auth-dialog" onClose={() => setError('')}>
+        {user ? (
+          <>
+            <div className="dialog-head">
+              <h3>Account</h3>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Close"
+                className="dialog-close"
+                onClick={() => dialog.current.close()}
+              >
+                <X size={18} />
+              </Button>
+            </div>
+            <div className="account-summary">
+              <span className="account-avatar" aria-hidden="true">
+                {initials(user.name)}
+              </span>
+              <div className="account-meta">
+                <b>{user.name}</b>
+                {user.email && <small>{user.email}</small>}
+              </div>
+              {user.role && <span className="role-pill">{user.role}</span>}
+            </div>
+            <div className="dialog-actions">
+              <Button
+                type="button"
+                className="full-btn"
+                onClick={() => dialog.current.close()}
+              >
+                Back to match
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                className="full-btn signout-btn"
+                onClick={() => {
+                  delete sessionStorage.session
+                  setUser(null)
+                  setPick('')
+                  dialog.current.close()
+                }}
+              >
+                <LogOut size={16} />
+                Sign out
+              </Button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="dialog-head">
+              <div>
+                <h3>{signup ? 'Create account' : 'Sign in'}</h3>
+                <small className="dialog-sub">
+                  {signup
+                    ? 'Join to predict overs and chat live.'
+                    : 'Welcome back to Krikbuzz Live.'}
+                </small>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Close"
+                className="dialog-close"
+                onClick={() => dialog.current.close()}
+              >
+                <X size={18} />
+              </Button>
+            </div>
+            {error && (
+              <p className="alert-bar chat-alert" role="alert">
+                {error}
+              </p>
+            )}
+            <form className="auth-form" onSubmit={auth}>
+              {signup && <Input name="name" required placeholder="Name" aria-label="Name" />}
+              <Input type="email" name="email" required placeholder="Email" aria-label="Email" />
+              <Input
+                name="password"
+                type="password"
+                minLength={8}
+                required
+                placeholder="Password (8+ characters)"
+                aria-label="Password"
+              />
+              <Button type="submit" className="full-btn auth-submit" disabled={busy}>
+                {busy ? 'Please wait…' : signup ? 'Create account' : 'Sign in'}
+              </Button>
+            </form>
+            <div className="auth-divider">
+              <span>{signup ? 'Already have an account?' : 'New to Krikbuzz Live?'}</span>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              className="full-btn auth-switch"
+              onClick={() => {
+                setSignup(!signup)
+                setError('')
+              }}
+            >
+              {signup ? 'Sign in instead' : 'Create new account'}
+            </Button>
+          </>
+        )}
+      </dialog>
+    </>
+  )
+}
+
+createRoot(document.getElementById('root')).render(<App />)

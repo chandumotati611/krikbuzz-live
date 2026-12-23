@@ -36,6 +36,7 @@ export function createApp(db: Store, secret: string, publish: (event: Event) => 
   if (secret.length < 32) throw new Error('Set JWT_SECRET to at least 32 characters');
   const app = express();
   app.use(express.json({ limit: '16kb' }));
+  app.use(express.static("dist/web"));
   app.get('/api/health', (_, res) => res.json({ status: 'ok' }));
 
   function session(user: Record<string, unknown>) {

@@ -44,3 +44,16 @@ Under `/api/matches/demo` the authenticated POST routes are:
 Public POST `/ask` accepts `{"question":"Who is the top scorer?"}`. Answers cover the current innings only. Try score, run rate, leading wicket taker, sixes, last over, runs needed and required rate. WebSocket event types include chat, leaderboard and commentary. Merge commentary by seq without advancing the ball cursor.
 
 Day 3 AI usage — Codex implemented and tested the integration with local doubles. Set GEMINI_API_KEY in .env for live model calls. Without it, chat uses a limited local filter, commentary uses delivery templates and Ask supports recognized phrases. With a configured key, unavailable moderation returns 503. Commentary uses a process-local cache by outcome and a default cap of 150 requests per UTC day per process. Restarting clears both. Live provider access remains unverified.
+
+## Day 4 mobile walkthrough
+
+Use Node 24+ and run `npm ci` then `npm run demo`. Open http://localhost:4000. This builds the UI and runs PGlite in .demo-db without Docker. Accounts persist, but sign in again after restarting. Demo mode uses local commentary, question rules and basic chat filtering. To exercise Gemini instead, set GEMINI_API_KEY in .env and start with `DEMO_AI=live npm run demo`. For normal Postgres mode build before starting the API.
+
+1. In Chrome DevTools toggle the device toolbar and choose 375 × 700. Check the score and over dots every 2.5 seconds. Wides and no-balls do not advance the legal count.
+2. Click Sign in, create an account, then test signing out and back in.
+3. Pick a bucket under Predict. It locks immediately. Wait for the predicted over to finish and check the leaderboard.
+4. Open Chat in another window. Send a message and check both windows. Try “idiot” for a block. After a 10-second pause submit six messages within 10 seconds to trigger the limit.
+5. In Ask, select a question and press Send. Try tomorrow's weather for a refusal. In supported browsers allow microphone access, dictate a question, then send.
+6. Switch DevTools Network to Offline for ten seconds, then restore it. Compare the recovered feed with a second window. Reloading while offline is not supported.
+
+Day 4 AI usage — Codex built the React client and exercised the main flow in mobile Chromium.

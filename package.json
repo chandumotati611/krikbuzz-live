@@ -4,17 +4,28 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch server/index.ts",
-    "build": "tsc",
+    "build": "tsc && vite build client --outDir ../dist/web --emptyOutDir",
     "start": "node dist/index.js",
     "test": "tsx --test server/*.test.ts",
-    "test:ws-load": "node --import tsx scripts/load.mjs"
+    "test:ws-load": "node --import tsx scripts/load.mjs",
+    "demo": "npm run build && node scripts/demo.mjs"
   },
   "dependencies": {
+    "@fontsource-variable/dm-sans": "^5.3.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
     "dotenv": "^18.0.10",
     "drizzle-orm": "^0.45.4",
     "express": "^5.3.0",
     "jsonwebtoken": "^9.0.3",
+    "lucide-react": "^1.95.0",
     "pg": "^8.23.1",
+    "radix-ui": "^1.9.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwind-merge": "^3.7.3",
+    "tailwindcss": "^4.3.5",
     "ws": "^8.23.4",
     "zod": "^4.6.7"
   },
@@ -26,8 +37,10 @@
     "@types/pg": "^8.23.1",
     "@types/supertest": "^7.2.1",
     "@types/ws": "^8.18.2",
+    "playwright": "^1.66.1",
     "supertest": "^7.3.2",
     "tsx": "^4.23.16",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8"
   }
 }
