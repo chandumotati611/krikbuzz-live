@@ -198,12 +198,27 @@ function badge(b) {
     ? 'W'
     : b.extraType
       ? n + { wide: 'wd', noball: 'nb', bye: 'b', legbye: 'lb' }[b.extraType]
-      : n
+      : String(n)
+}
+
+function outcomeMeta(b) {
+  if (!b) return { text: '–', sub: 'WAIT', kind: 'is-dot' }
+  const label = badge(b)
+  if (b.isWicket) return { text: 'W', sub: 'WICKET!', kind: 'wicket' }
+  if (b.extraType === 'wide') return { text: label, sub: 'WIDE', kind: 'extra' }
+  if (b.extraType === 'noball') return { text: label, sub: 'NO BALL', kind: 'extra' }
+  if (b.extraType === 'bye') return { text: label, sub: 'BYE', kind: 'extra' }
+  if (b.extraType === 'legbye') return { text: label, sub: 'LEG BYE', kind: 'extra' }
+  if (b.runsBatter === 6) return { text: '6', sub: 'SIX!', kind: 'six' }
+  if (b.runsBatter === 4) return { text: '4', sub: 'FOUR!', kind: 'four' }
+  if (b.runsBatter === 0) return { text: '0', sub: 'DOT', kind: 'is-dot' }
+  return { text: String(b.runsBatter), sub: b.runsBatter === 1 ? 'RUN' : 'RUNS', kind: 'run' }
 }
 
 function Dot({ ball }) {
   const label = badge(ball)
-  return <b className={'dot d' + label}>{label}</b>
+  const extraClass = ball.extraType && !ball.isWicket ? ' d-extra' : ''
+  return <b className={'dot d' + label + extraClass}>{label}</b>
 }
 
 const total = balls => balls.reduce((n, x) => n + x.runsExtra + x.runsBatter, 0)
@@ -213,10 +228,11 @@ function Score({ m, balls, first, openOvers }) {
   const last = balls[0]
   const recent = balls.filter(x => x.over === last?.over).reverse()
   const chasing = m.innings === 2
+  const meta = outcomeMeta(last)
 
   function team(name, score) {
     return (
-      <div>
+      <div className="team-col">
         <small>{name}</small>
         <div>
           {score ? (
@@ -238,7 +254,14 @@ function Score({ m, balls, first, openOvers }) {
     <section className="hero" aria-live="polite">
       <div className="teams">
         {team(m.teamA, chasing ? first : s)}
-        <Zap fill="currentColor" />
+        <div
+          key={last?.seq ?? 'init'}
+          className={'ball-ticker ' + meta.kind}
+          aria-label={last ? `Last ball: ${meta.sub} (${meta.text})` : 'Waiting for first ball'}
+        >
+          <span className="ticker-val">{meta.text}</span>
+          <span className="ticker-sub">{meta.sub}</span>
+        </div>
         {team(m.teamB, chasing ? s : null)}
       </div>
       <div className="rates">
@@ -323,60 +346,136 @@ function Graphs({ balls }) {
   )
 }
 
-function Card({ balls }) {
-  if (!balls.length) {
-    return (
-      <article>
-        <p role="status">No deliveries recorded this innings yet.</p>
-      </article>
-    )
-  }
+function Card({ m, history }) {
+  const [selectedInnings, setSelectedInnings] = useState(m.innings)
+
+  useEffect(() => {
+    setSelectedInnings(m.innings)
+  }, [m.loop, m.innings])
+
+  const inn1 = history.filter(x => x.innings === 1)
+  const inn2 = history.filter(x => x.innings === 2)
+  const inn1Score = inn1[0]?.score || (m.innings === 1 ? m.score : m.recap?.score)
+  const inn2Score = inn2[0]?.score || (m.innings === 2 ? m.score : null)
+
+  const balls = selectedInnings === 1 ? inn1 : inn2
+  const chronological = balls.slice().sort((a, b) => a.seq - b.seq)
+  const battingTeam = selectedInnings === 1 ? m.teamA : m.teamB
+
+  // Preserve exact batting entry order (fixed even while batters remain not out)
   const byBatter = new Map()
-  for (const b of balls) {
+  for (const b of chronological) {
     if (!byBatter.has(b.batter)) byBatter.set(b.batter, [])
     byBatter.get(b.batter).push(b)
   }
-  const grouped = [...byBatter.entries()].reverse()
+  const grouped = [...byBatter.entries()]
+
+  const extrasByType = balls.reduce(
+    (acc, b) => {
+      if (b.extraType) acc[b.extraType] = (acc[b.extraType] || 0) + b.runsExtra
+      return acc
+    },
+    { wide: 0, noball: 0, bye: 0, legbye: 0 }
+  )
+  const extrasTotal = balls.reduce((n, b) => n + b.runsExtra, 0)
+
+  function pillLabel(team, score) {
+    const code = team.slice(0, 3).toUpperCase()
+    return score ? `${code} ${score.runs}-${score.wickets} (${score.overs})` : code
+  }
 
   return (
     <article>
+      <div className="innings-switch" role="tablist" aria-label="Select innings">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={selectedInnings === 1}
+          className={'innings-pill' + (selectedInnings === 1 ? ' active' : '')}
+          onClick={() => setSelectedInnings(1)}
+        >
+          {pillLabel(m.teamA, inn1Score)}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={selectedInnings === 2}
+          disabled={!inn2.length && m.innings < 2}
+          className={'innings-pill' + (selectedInnings === 2 ? ' active' : '')}
+          onClick={() => setSelectedInnings(2)}
+        >
+          {pillLabel(m.teamB, inn2Score)}
+        </button>
+      </div>
+
       <h3>
-        Batting<small>Current innings</small>
+        {battingTeam} batting<small>Innings {selectedInnings}</small>
       </h3>
-      <table>
-        <thead>
-          <tr>
-            {['Batter', 'R', 'B', '4s', '6s', 'SR'].map(h => (
-              <th key={h}>{h}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {grouped.map(([name, list]) => {
-            const runs = list.reduce((n, x) => n + x.runsBatter, 0)
-            const faced = list.filter(x => x.extraType !== 'wide').length
-            return (
-              <tr key={name}>
-                <td>
-                  {name}
-                  {!list.some(x => x.isWicket) && ' *'}
-                </td>
-                <td>{runs}</td>
-                <td>{faced}</td>
-                <td>{list.filter(x => x.runsBatter === 4).length}</td>
-                <td>{list.filter(x => x.runsBatter === 6).length}</td>
-                <td>{faced ? ((runs * 100) / faced).toFixed(1) : '–'}</td>
+      {grouped.length ? (
+        <>
+          <table>
+            <thead>
+              <tr>
+                {['Batter', 'R', 'B', '4s', '6s', 'SR'].map(h => (
+                  <th key={h}>{h}</th>
+                ))}
               </tr>
-            )
-          })}
-        </tbody>
-      </table>
-      <p>Extras · {balls.reduce((n, b) => n + b.runsExtra, 0)}</p>
+            </thead>
+            <tbody>
+              {grouped.map(([name, list]) => {
+                const runs = list.reduce((n, x) => n + x.runsBatter, 0)
+                const faced = list.filter(x => x.extraType !== 'wide').length
+                const outBall = list.find(x => x.isWicket)
+                return (
+                  <tr key={name}>
+                    <td>
+                      <span className="batter-name">
+                        {name}
+                        {!outBall && <em className="not-out">*</em>}
+                      </span>
+                      <small className="batter-status">
+                        {outBall ? `b ${outBall.bowler}` : 'not out'}
+                      </small>
+                    </td>
+                    <td>{runs}</td>
+                    <td>{faced}</td>
+                    <td>{list.filter(x => x.runsBatter === 4).length}</td>
+                    <td>{list.filter(x => x.runsBatter === 6).length}</td>
+                    <td>{faced ? ((runs * 100) / faced).toFixed(1) : '–'}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+          <p className="extras-line">
+            <span>Extras</span>
+            <b>
+              {extrasTotal}{' '}
+              <small>
+                (wd {extrasByType.wide}, nb {extrasByType.noball}, b {extrasByType.bye}, lb {extrasByType.legbye})
+              </small>
+            </b>
+          </p>
+        </>
+      ) : (
+        <p role="status">No deliveries recorded for {battingTeam} yet.</p>
+      )}
     </article>
   )
 }
 
+const COMM_FILTERS = [
+  { id: 'all', label: 'All' },
+  { id: 'highlights', label: 'Highlights' },
+  { id: 'overs', label: 'Overs' },
+  { id: 'wickets', label: 'W' },
+  { id: 'sixes', label: '6s' },
+  { id: 'fours', label: '4s' },
+  { id: 'extras', label: 'Extras' }
+]
+
 function Live({ balls }) {
+  const [filter, setFilter] = useState('all')
   const last = balls[0]
   if (!last) {
     return (
@@ -386,6 +485,29 @@ function Live({ balls }) {
     )
   }
   const runs = balls.filter(x => x.batter === last.batter).reduce((n, x) => n + x.runsBatter, 0)
+
+  const overSummaries = new Map()
+  for (const b of balls) {
+    const cur = overSummaries.get(b.over) || { over: b.over, runs: 0, wickets: 0, legal: 0, bowler: b.bowler }
+    cur.runs += b.runsBatter + b.runsExtra
+    if (b.isWicket) cur.wickets += 1
+    if (b.isLegal) cur.legal += 1
+    overSummaries.set(b.over, cur)
+  }
+  const completedOvers = [...overSummaries.values()]
+    .filter(o => o.legal >= 6)
+    .sort((a, b) => b.over - a.over)
+
+  const filteredBalls = balls.filter(x => {
+    if (filter === 'all') return true
+    if (filter === 'highlights') return x.isWicket || x.runsBatter === 4 || x.runsBatter === 6
+    if (filter === 'wickets') return x.isWicket
+    if (filter === 'sixes') return x.runsBatter === 6
+    if (filter === 'fours') return x.runsBatter === 4
+    if (filter === 'extras') return Boolean(x.extraType)
+    return false
+  })
+
   return (
     <>
       <article className="players">
@@ -405,21 +527,80 @@ function Live({ balls }) {
           <Activity />
           Ball by ball <small>Latest first</small>
         </h3>
-        {balls.map((x, i) => (
-          <div className={'delivery' + (!i ? ' latest' : '')} key={x.seq}>
-            <span>
-              {x.over - 1}.{x.ballInOver}
-            </span>
-            <Dot ball={x} />
-            <div>
-              <small>
-                {x.bowler} to {x.batter}
-              </small>
-              <p>{x.commentary}</p>
-            </div>
-            {!i && <Zap size={15} />}
-          </div>
-        ))}
+        <div className="commentary-filters" role="group" aria-label="Filter commentary">
+          {COMM_FILTERS.map(f => (
+            <button
+              key={f.id}
+              type="button"
+              className={'filter-pill' + (filter === f.id ? ' active' : '')}
+              aria-pressed={filter === f.id}
+              onClick={() => setFilter(f.id)}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+
+        {filter === 'overs' ? (
+          completedOvers.length ? (
+            completedOvers.map(o => (
+              <div className="over-summary-row" key={o.over}>
+                <span className="over-tag">OV {o.over}</span>
+                <div>
+                  <b>
+                    {o.runs} {o.runs === 1 ? 'run' : 'runs'}
+                    {o.wickets ? ` · ${o.wickets} wkt${o.wickets > 1 ? 's' : ''}` : ''}
+                  </b>
+                  <small>Bowled by {o.bowler}</small>
+                </div>
+              </div>
+            ))
+          ) : (
+            <p className="filter-empty" role="status">No completed overs yet.</p>
+          )
+        ) : filteredBalls.length ? (
+          filteredBalls.map((x, i) => {
+            const eventLabel = x.isWicket
+              ? 'WICKET'
+              : x.extraType === 'wide'
+                ? 'WIDE'
+                : x.extraType === 'noball'
+                  ? 'NO BALL'
+                  : x.extraType === 'bye'
+                    ? 'BYE'
+                    : x.extraType === 'legbye'
+                      ? 'LEG BYE'
+                      : x.runsBatter === 6
+                        ? 'SIX'
+                        : x.runsBatter === 4
+                          ? 'FOUR'
+                          : ''
+            return (
+              <div className={'delivery' + (!i && filter === 'all' ? ' latest' : '') + (x.isWicket ? ' is-wicket' : x.runsBatter === 6 ? ' is-six' : x.runsBatter === 4 ? ' is-four' : '')} key={x.seq}>
+                <span>
+                  {x.over - 1}.{x.ballInOver}
+                </span>
+                <Dot ball={x} />
+                <div>
+                  <div className="delivery-meta">
+                    <small>
+                      {x.bowler} to {x.batter}
+                    </small>
+                    {eventLabel && (
+                      <span className={'event-tag ' + (x.isWicket ? 'wicket' : x.runsBatter === 6 ? 'six' : x.runsBatter === 4 ? 'four' : 'extra')}>
+                        {eventLabel}
+                      </span>
+                    )}
+                  </div>
+                  <p>{x.commentary}</p>
+                </div>
+                {!i && filter === 'all' && <Zap size={15} />}
+              </div>
+            )
+          })
+        ) : (
+          <p className="filter-empty" role="status">No deliveries match this filter yet.</p>
+        )}
       </article>
     </>
   )
@@ -616,7 +797,7 @@ function App() {
 
   function onTouchStart(e) {
     if (e.touches.length !== 1) return
-    if (e.target.closest?.('input, textarea, .over div, .bars')) return
+    if (e.target.closest?.('input, textarea, .over div, .bars, .commentary-filters, .innings-switch')) return
     const touch = e.touches[0]
     gestureRef.current = {
       active: true,
@@ -998,7 +1179,7 @@ function App() {
                   aria-labelledby="tab-scorecard"
                   aria-hidden={tabIndex !== 4}
                 >
-                  <Card balls={balls} />
+                  <Card m={m} history={history} />
                 </section>
 
                 <section

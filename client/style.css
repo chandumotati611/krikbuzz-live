@@ -363,24 +363,128 @@ nav button[data-slot='button'][aria-selected='true'] {
 }
 
 .teams {
-  padding: 20px 6%;
+  padding: 18px 5%;
   text-align: left;
+  gap: 12px;
 }
 
-.teams > div {
+.team-col {
   flex: 1;
+  min-width: 0;
 }
 
-.teams > div:last-child {
+.team-col:last-child {
   text-align: right;
 }
 
-.teams svg {
-  color: var(--muted);
-  opacity: 0.45;
-  width: 24px;
-  height: 26px;
+.ball-ticker {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 70px;
+  height: 64px;
+  padding: 4px 10px;
+  border-radius: 14px;
+  background: #0d1f33;
+  border: 1px solid rgba(244, 230, 140, 0.25);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 4px 12px rgba(0, 0, 0, 0.25);
   flex-shrink: 0;
+  animation: tickerPop 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.teams .ball-ticker .ticker-val {
+  font-size: 28px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.5px;
+  color: #f4e68c;
+  font-variant-numeric: tabular-nums;
+}
+
+.teams .ball-ticker .ticker-sub {
+  margin-top: 3px;
+  font-size: 9px;
+  font-weight: 750;
+  letter-spacing: 0.7px;
+  color: rgba(244, 230, 140, 0.85);
+  white-space: nowrap;
+}
+
+.ball-ticker.four {
+  background: linear-gradient(145deg, #0d3a5c, #0f2944);
+  border-color: #38bdf8;
+  animation: fourPop 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.teams .ball-ticker.four .ticker-val,
+.teams .ball-ticker.four .ticker-sub {
+  color: #7dd3fc;
+}
+
+.ball-ticker.six {
+  background: linear-gradient(145deg, #1b4d1e, #123318);
+  border-color: #4ade80;
+  animation: sixBurst 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.teams .ball-ticker.six .ticker-val,
+.teams .ball-ticker.six .ticker-sub {
+  color: #86efac;
+}
+
+.ball-ticker.wicket {
+  background: linear-gradient(145deg, #5c1622, #3b0d17);
+  border-color: #f87171;
+  animation: wicketShake 0.55s ease;
+}
+
+.teams .ball-ticker.wicket .ticker-val,
+.teams .ball-ticker.wicket .ticker-sub {
+  color: #fca5a5;
+}
+
+.ball-ticker.extra {
+  background: linear-gradient(145deg, #47320d, #2d2008);
+  border-color: #fbbf24;
+  animation: tickerPop 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.teams .ball-ticker.extra .ticker-val,
+.teams .ball-ticker.extra .ticker-sub {
+  color: #fde68a;
+}
+
+.teams .ball-ticker.extra .ticker-val {
+  font-size: 21px;
+}
+
+@keyframes tickerPop {
+  0% { transform: scale(0.78); opacity: 0.5; }
+  65% { transform: scale(1.06); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+@keyframes fourPop {
+  0% { transform: scale(0.72); box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.65); }
+  50% { transform: scale(1.12); box-shadow: 0 0 0 10px rgba(56, 189, 248, 0); }
+  100% { transform: scale(1); box-shadow: 0 4px 14px rgba(56, 189, 248, 0.25); }
+}
+
+@keyframes sixBurst {
+  0% { transform: scale(0.68) rotate(-4deg); box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.75); }
+  45% { transform: scale(1.18) rotate(3deg); box-shadow: 0 0 0 14px rgba(74, 222, 128, 0); }
+  75% { transform: scale(0.97) rotate(-1deg); }
+  100% { transform: scale(1) rotate(0); box-shadow: 0 4px 16px rgba(74, 222, 128, 0.3); }
+}
+
+@keyframes wicketShake {
+  0%, 100% { transform: translateX(0) scale(1); }
+  15% { transform: translateX(-6px) scale(1.1); box-shadow: 0 0 0 6px rgba(248, 113, 113, 0.35); }
+  30% { transform: translateX(6px) scale(1.08); }
+  45% { transform: translateX(-5px) scale(1.05); }
+  60% { transform: translateX(4px) scale(1.02); }
+  80% { transform: translateX(-2px); }
 }
 
 .teams small {
@@ -461,7 +565,8 @@ i {
 
 .d4,
 .d6,
-.dW {
+.dW,
+.d-extra {
   color: #ffffff;
   border-color: transparent;
 }
@@ -476,6 +581,17 @@ i {
 
 .dW {
   background: #c54b55;
+}
+
+.d-extra {
+  background: #b45309;
+  font-size: 10.5px;
+}
+
+.over .dot.d-extra {
+  font-size: 9.5px;
+  min-width: 30px;
+  border-radius: 999px;
 }
 
 .over button[data-slot='button'] {
@@ -605,6 +721,195 @@ h3 small,
 .delivery.latest p {
   color: var(--text-strong);
   font-weight: 600;
+}
+
+.delivery.is-wicket {
+  background: color-mix(in srgb, #dc2626 7%, transparent);
+  margin-inline: -10px;
+  padding-inline: 10px;
+  border-radius: 10px;
+}
+
+.delivery.is-six {
+  background: color-mix(in srgb, #16a34a 7%, transparent);
+  margin-inline: -10px;
+  padding-inline: 10px;
+  border-radius: 10px;
+}
+
+.delivery.is-four {
+  background: color-mix(in srgb, #0284c7 6%, transparent);
+  margin-inline: -10px;
+  padding-inline: 10px;
+  border-radius: 10px;
+}
+
+.delivery-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.event-tag {
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  color: #ffffff;
+}
+
+.event-tag.wicket { background: #c54b55; }
+.event-tag.six { background: #488526; }
+.event-tag.four { background: #298eaf; }
+.event-tag.extra { background: #b45309; }
+
+/* Commentary Filter Pills */
+.commentary-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 2px 0 12px;
+  margin-bottom: 2px;
+}
+
+.commentary-filters::-webkit-scrollbar {
+  display: none;
+}
+
+.filter-pill {
+  flex-shrink: 0;
+  padding: 6px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--card-alt);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.filter-pill:hover {
+  color: var(--text-strong);
+  border-color: var(--line-strong);
+}
+
+.filter-pill.active {
+  background: #0a5096;
+  color: #ffffff;
+  border-color: transparent;
+}
+
+.filter-empty {
+  text-align: center;
+  color: var(--muted);
+  padding: 18px 0 8px;
+}
+
+.over-summary-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  padding: 13px 0;
+}
+
+.over-summary-row div {
+  display: grid;
+  gap: 2px;
+}
+
+.over-summary-row b {
+  color: var(--text-strong);
+}
+
+.over-tag {
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.4px;
+  color: var(--blue);
+  background: var(--blue-soft);
+  border: 1px solid color-mix(in srgb, var(--blue) 30%, transparent);
+  padding: 5px 9px;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+
+/* Scorecard Innings Toggle & Fixed Batting Order */
+.innings-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.innings-pill {
+  padding: 10px 10px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: var(--card-alt);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.innings-pill:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.innings-pill.active {
+  background: #0a5096;
+  color: #ffffff;
+  border-color: transparent;
+}
+
+.batter-name {
+  display: block;
+  font-weight: 600;
+  color: var(--blue);
+}
+
+.not-out {
+  color: var(--live);
+  margin-left: 2px;
+  font-weight: 800;
+}
+
+.batter-status {
+  display: block;
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 1px;
+}
+
+.extras-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-top: 1px solid var(--line);
+  margin: 10px 0 0;
+  padding-top: 11px;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+
+.extras-line b {
+  color: var(--text-strong);
+}
+
+.extras-line small {
+  font-weight: 450;
+  font-size: 12px;
 }
 
 /* Alerts & Banners */
@@ -1203,6 +1508,25 @@ form button[data-slot='button'] {
 }
 
 @media (max-width: 390px) {
+  .teams {
+    padding: 15px 12px;
+    gap: 8px;
+  }
+
+  .ball-ticker {
+    min-width: 58px;
+    height: 56px;
+    padding: 3px 7px;
+  }
+
+  .teams .ball-ticker .ticker-val {
+    font-size: 24px;
+  }
+
+  .teams .ball-ticker.extra .ticker-val {
+    font-size: 18px;
+  }
+
   .over {
     padding: 7px 10px;
     gap: 6px;
@@ -1283,8 +1607,10 @@ form button[data-slot='button'] {
   body,
   header,
   nav,
-  article {
+  article,
+  .ball-ticker {
     transition: none !important;
+    animation: none !important;
   }
 }
 
