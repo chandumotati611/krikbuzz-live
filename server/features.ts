@@ -3,81 +3,113 @@ import { z } from 'zod';
 import { sql } from 'drizzle-orm';
 import type { Store } from './db.js';
 import type { Ball } from './live.js';
-import { allowed, ask, summarize, commentaryWorker, type Model } from './ai.js';
+import { aiServiceFromModel, createAiService, type AiService, type Model } from './ai.js';
 import { leaderboard, predict, prediction } from './predictions.js';
 
-export type Event = Ball | {type:'summary'|'chat'|'leaderboard'|'commentary';matchId:string;[field:string]:unknown};
-export function features(app: Express, db: Store, auth: RequestHandler, publish: (event:Event)=>void, model: Model, sharedLimit?: (key:string,max:number)=>Promise<boolean>) {
+export type Event =
+  | Ball
+  | { type: 'summary' | 'chat' | 'leaderboard' | 'commentary'; matchId: string; [field: string]: unknown };
+
+export function features(
+  app: Express,
+  db: Store,
+  auth: RequestHandler,
+  publish: (event: Event) => void,
+  aiInput: AiService | Model = createAiService(),
+  sharedLimit?: (key: string, max: number) => Promise<boolean>
+) {
+  const ai: AiService = typeof aiInput === 'function' ? aiServiceFromModel(aiInput) : aiInput;
   const path = '/api/matches/:id';
-  const comment = commentaryWorker(db, model);
-  const windows = new Map<string,number[]>();
-  function limited(key:string, max:number) {
-    if (sharedLimit) return sharedLimit(key,max);
+  const worker = ai.createWorker(db, update => {
+    publish({ type: 'commentary', ...update });
+  });
+  app.locals.commentaryWorker = worker;
+  app.locals.aiMetrics = () => ai.metrics.snapshot();
+
+  const windows = new Map<string, number[]>();
+  function limited(key: string, max: number) {
+    if (sharedLimit) return sharedLimit(key, max);
     const now = Date.now();
-    const recent = (windows.get(key) ?? []).filter(time=>time>now-10000);
+    const recent = (windows.get(key) ?? []).filter(time => time > now - 10000);
     if (recent.length >= max) return true;
-    windows.set(key,[...recent,now]);
+    windows.set(key, [...recent, now]);
     const entry = windows.get(key);
     setTimeout(() => {
       if (windows.get(key) === entry) windows.delete(key);
-    },10000).unref();
+    }, 10000).unref();
     return false;
   }
-  app.use(path, async (req,res,next)=>{
-    const {rows} = await db.execute(sql`SELECT id FROM matches WHERE id=${req.params.id}`);
+
+  app.use(path, async (req, res, next) => {
+    const { rows } = await db.execute(sql`SELECT id FROM matches WHERE id=${req.params.id}`);
     if (!rows.length) return res.sendStatus(404);
     next();
   });
-  app.post(path+'/predictions',auth,async (req,res)=>{
+
+  app.post(path + '/predictions', auth, async (req, res) => {
     const input = prediction.safeParse(req.body);
     if (!input.success) return res.sendStatus(400);
-    const status = await predict(db,String(req.params.id),res.locals.userId,input.data);
+    const status = await predict(db, String(req.params.id), res.locals.userId, input.data);
     if (status !== 201) return res.sendStatus(status);
     res.status(201).json(input.data);
   });
-  app.get(path+'/leaderboard',async (req,res)=>{
-    res.json({leaderboard:await leaderboard(db,String(req.params.id))});
+
+  app.get(path + '/leaderboard', async (req, res) => {
+    res.json({ leaderboard: await leaderboard(db, String(req.params.id)) });
   });
-  app.get(path+'/chat',async(req,res)=>{
-    const {rows} = await db.execute(sql`SELECT c.id,u.name,c.text,c.created_at AS "createdAt"
-      FROM chat_messages c JOIN users u ON u.id=c.user_id WHERE c.match_id=${req.params.id}
-      ORDER BY c.id DESC LIMIT 50`);
-    res.json({messages:rows.reverse()});
+
+  app.get(path + '/chat', async (req, res) => {
+    const { rows } = await db.execute(sql`
+      SELECT c.id, u.name, c.text, c.created_at AS "createdAt"
+      FROM chat_messages c JOIN users u ON u.id=c.user_id
+      WHERE c.match_id=${req.params.id}
+      ORDER BY c.id DESC LIMIT 50
+    `);
+    res.json({ messages: rows.reverse() });
   });
-  app.post(path+'/chat',auth,async(req,res)=>{
+
+  app.post(path + '/chat', auth, async (req, res) => {
     const input = z.string().trim().min(1).max(400).safeParse(req.body?.text);
     if (!input.success) return res.sendStatus(400);
     const user = res.locals.userId;
-    if (await limited('chat:'+user,5)) return res.sendStatus(429);
-    const safe = await allowed(input.data,model);
-    if (safe === null) return res.sendStatus(503);
-    if (!safe) return res.status(422).json({error:'Message blocked'});
+    if (await limited('chat:' + user, 5)) return res.sendStatus(429);
+    const decision = await ai.moderate(input.data);
+    if (decision.allowed === null) return res.sendStatus(503);
+    if (!decision.allowed) return res.status(422).json({ error: 'Message blocked' });
     const matchId = String(req.params.id);
-    const {rows:[message]} = await db.execute(sql`
-      INSERT INTO chat_messages(user_id,match_id,text) VALUES (${user},${matchId},${input.data})
-      RETURNING id,text,created_at AS "createdAt",(SELECT name FROM users WHERE id=${user}) AS name`);
-    const event = {...message,type:'chat' as const,matchId};
+    const {
+      rows: [message]
+    } = await db.execute(sql`
+      INSERT INTO chat_messages(user_id, match_id, text)
+      VALUES (${user}, ${matchId}, ${input.data})
+      RETURNING id, text, created_at AS "createdAt", (SELECT name FROM users WHERE id=${user}) AS name
+    `);
+    const event = { ...message, type: 'chat' as const, matchId };
     publish(event);
     res.status(201).json(event);
   });
-  app.post(path+'/ask',async(req,res)=>{
+
+  app.post(path + '/ask', async (req, res) => {
     const input = z.string().trim().min(1).max(300).safeParse(req.body?.question);
     if (!input.success) return res.sendStatus(400);
-    if (await limited('ask:'+req.ip,10)) return res.sendStatus(429);
-    res.json({answer:await ask(db,String(req.params.id),input.data,model)});
+    if (await limited('ask:' + req.ip, 10)) return res.sendStatus(429);
+    res.json({ answer: await ai.ask(db, String(req.params.id), input.data) });
   });
 
   return (ball: Ball) => {
     publish(ball);
     const matchId = String(ball.matchId);
-    if (ball.isLegal && ball.ballInOver===6) {
-      void leaderboard(db,matchId,Number(ball.loop)).then(rows=>
-        publish({type:'leaderboard',matchId,loop:ball.loop,leaderboard:rows})).catch(console.error);
+    if (ball.isLegal && ball.ballInOver === 6) {
+      void leaderboard(db, matchId, Number(ball.loop))
+        .then(rows => publish({ type: 'leaderboard', matchId, loop: ball.loop, leaderboard: rows }))
+        .catch(console.error);
     }
-    if (ball.ended) void summarize(db,ball,model).then(recap=>
-      publish({type:'summary',matchId,recap})).catch(console.error);
-    void comment(ball).then(line=>{
-      if (line) publish({type:'commentary',matchId,seq:ball.seq,commentary:line});
-    }).catch(console.error);
+    if (ball.ended) {
+      void ai
+        .summarize(db, ball)
+        .then(recap => publish({ type: 'summary', matchId, recap }))
+        .catch(console.error);
+    }
+    worker.wake();
   };
 }

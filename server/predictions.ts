@@ -12,14 +12,24 @@ export function predict(db: Store, id: string, user: string, p: z.infer<typeof p
   return db.transaction(async tx => {
     const { rows: [m] } = await tx.execute(sql`SELECT * FROM matches WHERE id=${id} FOR UPDATE`);
     if (!m) return 404;
-    // A wide on the first delivery locks the over even with zero legal balls.
+    const currentInnings = Number(m.current_innings);
+    const oversPerInnings = Number(m.overs_per_innings);
+    const state = (m.state ?? { legalBalls: 0 }) as { legalBalls?: number };
+    const legalBalls = Number(state.legalBalls ?? 0);
+    // An over is locked the moment ANY delivery (including wide/noball) is recorded for it.
     const { rows: [last] } = await tx.execute(sql`
-      SELECT over_number FROM balls WHERE match_id=${id} AND loop_number=${m.current_loop}
-      AND innings=${m.current_innings} ORDER BY seq DESC LIMIT 1`);
-    const upcoming = Number(last?.over_number ?? 0)+1;
-    const nextInnings = upcoming > Number(m.overs_per_innings);
-    if (p.innings !== Number(m.current_innings)+Number(nextInnings) ||
-        p.over !== (nextInnings ? 1 : upcoming)) return 409;
+      SELECT COALESCE(MAX(over_number), 0)::int AS max_over FROM balls
+      WHERE match_id=${id} AND loop_number=${m.current_loop} AND innings=${currentInnings}`);
+    const maxStartedOver = Number(last?.max_over ?? 0);
+    const readyOver = Math.floor(legalBalls / 6) + 1;
+    // Stay open for an over that is ready (not yet started) even if prior overs completed,
+    // and move to the next over immediately once the first delivery (even a wide/noball) arrives.
+    const upcoming = Math.max(readyOver, maxStartedOver + 1);
+    const nextInnings = upcoming > oversPerInnings;
+    if (nextInnings && currentInnings >= 2) return 409;
+    const targetInnings = currentInnings + Number(nextInnings);
+    const targetOver = nextInnings ? 1 : upcoming;
+    if (p.innings !== targetInnings || p.over !== targetOver) return 409;
     const { rows } = await tx.execute(sql`
       INSERT INTO predictions(user_id,match_id,loop_number,innings,over_number,bucket)
       VALUES (${user},${id},${m.current_loop},${p.innings},${p.over},${p.bucket})

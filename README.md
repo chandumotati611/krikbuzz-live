@@ -71,3 +71,24 @@ Day 5 AI usage — Codex added offline recovery and isolated Gemini cooldowns by
 Run `sh scripts/package-release.sh` to build and package the current working tree without Git history or local environment files. Follow [DEPLOY.md](DEPLOY.md). Use `TEST_REDIS_URL=redis://127.0.0.1:6379 npm run test:ws-load` with an isolated test Redis to split 50 clients across two local gateways.
 
 Day 5 continued — Codex prepared Caddy and Compose, shared Redis events and rate limits, and added three grounded highlights for the latest completed innings. Wicket push notifications are not implemented.
+
+## Modular AI routing and durable commentary
+
+`server/ai/` splits provider clients (`gemini`, `groq`, `openai` moderation, local `llama.cpp`), atomic Redis/memory RPM/RPD/TPM/TPD budgets with token reconciliation, sequential bounded routing, durable Postgres `commentary_jobs` worker (`FOR UPDATE SKIP LOCKED`, stale-lock recovery, queue bounds, deadline expiry), English/Hindi/Hinglish moderation with fail-closed `503`, scoped `Ask`, and summary provenance.
+
+Default routing keeps commentary outside Gemini's budget (`COMMENTARY_PROVIDERS=local,groq`, `MODERATION_PROVIDERS=openai,groq,gemini`, `ASK_PROVIDERS=gemini`, `SUMMARY_PROVIDERS=gemini`). See `.env.example` for all limit and routing variables. Run `DELIVERIES=100 node --import tsx scripts/bench-ai.mjs` (or set `BASE_URL` for a deployed origin) to measure live ball latency separately from gateway and commentary timing.
+
+Optional `local-llm` Compose profile (`compose.prod.yaml`) defines a `llama.cpp` server backed by the persistent `models` volume (weights stay outside Git and release tarballs). It is not enabled by default and has not yet been benchmarked on the GCP VM.
+
+Local laptop head-to-head benchmark (`llama.cpp` `b13710`, all `Q4_K_M` SHA-256 verified, 11 cricket outcomes, KV prefix cache warm):
+
+| Model | Size | `-t 2` RSS | `-t 1` p50 / p95 | `-t 2` p50 / p95 | Validator Pass | Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `Qwen2.5-0.5B-Instruct` | 469 MB | ~581 MB (`-t 1`) | `2163 / 2584 ms` | `1231 / 1370 ms` (few-shot) | `9/11` (`-t 1`) | Wrong actor/over, echoed tags |
+| `gemma-3-1b-it` | 769 MB | 949 MB | `6588 / 7376 ms` | `3671 / 3962 ms` | `2/11` | Hallucinated teams (`Gujarat Titans`, `England`) & wickets |
+| `LFM2.5-1.2B-Instruct` | 697 MB | 1235 MB | `4987 / 5214 ms` | `2637 / 2808 ms` | `5–6/11` | Swapped batter/bowler, wicket on dot/wide |
+| `Llama-3.2-1B-Instruct` | 770 MB | 1333 MB | `3557 / 4457 ms` | `1952 / 2356 ms` | `7–8/11` | Dismissed on dot, `"six sixers"`, missed bye |
+| `Qwen3-1.7B` (no-think) | 1056 MB | 1834 MB | `4668 / 6493 ms` | `2584 / 3485 ms` | `10/11` | Accurate actors, slower than 2.5 s, added `"caught"` on bowled |
+| **`Qwen2.5-1.5B-Instruct`** | **1066 MB** | **1752 MB** | `3411 / 4752 ms` | **`1812 / 2195 ms`** *(final E2E)* | **`9–10/11`** | **Selected offline winner** — clean cricket English, honest template fallback on `single`/`bye` |
+
+Winner pinned source: `Qwen/Qwen2.5-1.5B-Instruct-GGUF` commit `91cad51170dc346986eccefdc2dd33a9da36ead9`, `qwen2.5-1.5b-instruct-q4_k_m.gguf`, SHA-256 `6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e`. Tuned flags (`-t 2 -np 1 -c 256 -b 128 -ub 128`) keep all 11 outcomes under `2.5 s` locally at `~1.75 GB` RSS / `~179%` CPU — tight on a 4 GB / 2-vCPU GCP `e2-medium`, so run a live VM test before keeping `local-llm` enabled in production (hosted `Groq` remains recommended if VM CPU/RAM contends with WebSocket fan-out).

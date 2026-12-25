@@ -1,4 +1,5 @@
 import { settle } from './predictions.js';
+import { enqueueCommentaryJob } from './ai/commentary.js';
 import { sql } from 'drizzle-orm';
 import type { Database, Store } from './db.js';
 import { fresh, play, playerName, score } from './cricket.js';
@@ -10,12 +11,19 @@ export function since(value: unknown) {
 
 export async function matches(db: Database) {
   const { rows } = await db.execute(sql`SELECT * FROM matches ORDER BY id`);
-  return rows.map(row => ({
-    id: String(row.id), teamA: String(row.team_a), teamB: String(row.team_b),
-    seq: Number(row.next_seq)-1, loop: Number(row.current_loop), innings: Number(row.current_innings),
-    recap: row.recap, target: row.target, oversPerInnings: Number(row.overs_per_innings), status: 'live',
-    score: score((row.state as ReturnType<typeof fresh>) ?? fresh())
-  }));
+  return rows.map(row => {
+    const state = (row.state as ReturnType<typeof fresh>) ?? fresh();
+    const innings = Number(row.current_innings);
+    const battingTeam = innings === 1 ? String(row.team_a) : String(row.team_b);
+    return {
+      id: String(row.id), teamA: String(row.team_a), teamB: String(row.team_b),
+      seq: Number(row.next_seq)-1, loop: Number(row.current_loop), innings,
+      recap: row.recap, target: row.target, oversPerInnings: Number(row.overs_per_innings), status: 'live',
+      striker: playerName(battingTeam, state.striker),
+      partner: playerName(battingTeam, state.partner),
+      score: score(state)
+    };
+  });
 }
 
 export async function history(db: Database, id: string, after: number, until = Number.MAX_SAFE_INTEGER) {
@@ -31,6 +39,11 @@ function format(row: Record<string, unknown>) {
     isLegal: row.is_legal, runsBatter: row.runs_batter, runsExtra: row.runs_extra,
     extraType: row.extra_type, isWicket: row.is_wicket, wicketType: row.wicket_type,
     batter: row.batter, bowler: row.bowler, score: row.score, commentary: row.commentary,
+    commentarySource: row.commentary_source ?? 'template',
+    commentaryProvider: row.commentary_provider ?? 'fallback',
+    commentaryModel: row.commentary_model ?? 'template-v1',
+    commentaryStatus: row.commentary_status ?? 'pending',
+    commentaryGeneratedAt: row.commentary_generated_at ?? null,
     createdAt: row.created_at
   };
 }
@@ -52,11 +65,14 @@ export function simulator(db: Store, publish: (ball: Ball) => void) {
         bat ? bat+(bat===1 ? ' run.' : ' runs.') : 'Dot ball.';
       const { rows: [row] } = await tx.execute(sql`
         INSERT INTO balls(match_id,seq,loop_number,innings,over_number,ball_in_over,is_legal,
-          runs_batter,runs_extra,extra_type,is_wicket,wicket_type,batter,bowler,score,commentary)
+          runs_batter,runs_extra,extra_type,is_wicket,wicket_type,batter,bowler,score,commentary,
+          commentary_source,commentary_provider,commentary_model,commentary_status)
         VALUES (${id},${m.next_seq},${m.current_loop},${innings},${over},${state.legalBalls%6+1},
           ${legal},${bat},${extras},${extra},${wicket},${wicket ? 'bowled' : null},
-          ${playerName(String(batting), state.striker)},${playerName(String(fielding), 11-(over-1)%5)},${JSON.stringify(score(next))},${commentary})
+          ${playerName(String(batting), state.striker)},${playerName(String(fielding), 11-(over-1)%5)},${JSON.stringify(score(next))},${commentary},
+          'template','fallback','template-v1','pending')
         RETURNING *`);
+      await enqueueCommentaryJob(tx, id, Number(row.seq));
       const ended = next.legalBalls >= Number(m.overs_per_innings)*6 || next.wickets >= 10 ||
         (innings === 2 && next.runs >= Number(m.target));
       if (legal && next.legalBalls % 6 === 0) await settle(tx, id, Number(m.current_loop), innings, over);
@@ -65,7 +81,19 @@ export function simulator(db: Store, publish: (ball: Ball) => void) {
         current_innings=${ended ? 3-innings : innings},
         target=${ended ? (innings === 1 ? next.runs+1 : null) : m.target},
         state=${JSON.stringify(ended ? fresh() : next)} WHERE id=${id}`);
-      return { ...format(row), ended };
+      const nextBatting = ended ? (innings === 1 ? m.team_b : m.team_a) : batting;
+      const nextState = ended ? fresh() : next;
+      const incoming = wicket ? playerName(String(batting), next.wickets + 2) : null;
+      const survivingPartner = wicket
+        ? [playerName(String(batting), next.striker), playerName(String(batting), next.partner)].find(n => n !== incoming) ?? null
+        : null;
+      return {
+        ...format(row),
+        ended,
+        striker: playerName(String(nextBatting), nextState.striker),
+        partner: playerName(String(nextBatting), nextState.partner),
+        survivingPartner
+      };
     })).then(ball => {
       if (ball) publish(ball);
       return ball;

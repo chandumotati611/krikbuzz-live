@@ -7,12 +7,18 @@ import { migrate } from '../dist/db.js';
 import { hub } from '../dist/hub.js';
 import { start } from '../dist/start.js';
 
-if (process.env.DEMO_AI !== 'live') delete process.env.GEMINI_API_KEY;
+import { aiServiceFromModel, createAiService } from '../dist/ai.js';
+
+const liveDemo = process.env.DEMO_AI === 'live';
+if (!liveDemo) delete process.env.GEMINI_API_KEY;
 const pg = new PGlite('.demo-db');
 const db = drizzle(pg);
 await migrate(db);
 const stream = hub(db);
-const app = createApp(db, randomBytes(32).toString('hex'), stream.publish);
+const ai = liveDemo
+  ? createAiService({ isWatching: stream.watching, requireViewerForBackground: false })
+  : aiServiceFromModel(async task => (task === 'chat' ? 'SAFE' : ''));
+const app = createApp(db, randomBytes(32).toString('hex'), stream.publish, ai);
 const port = Number(process.env.DEMO_PORT || 4000);
 const server = start(app, stream, port);
 server.on('listening', () => console.log('Open http://localhost:' + port));

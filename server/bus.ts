@@ -42,6 +42,7 @@ export async function bus(url: string, stream: ReturnType<typeof hub>) {
     if (stream.watching()) void pub.set('krikbuzz:viewer','1','EX',8).catch(()=>{});
   },3000);
   return {
+    redis: pub,
     async reserve(task: string) {
       return await pub.eval(reserve,3,'krikbuzz:ai','krikbuzz:viewer','krikbuzz:background',
         Date.now(),randomUUID(),task,process.env.AI_RPD || '100',process.env.AI_RPM || '5',

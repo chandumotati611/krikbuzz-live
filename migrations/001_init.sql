@@ -48,3 +48,24 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 ALTER TABLE matches ADD COLUMN IF NOT EXISTS state jsonb;
 ALTER TABLE balls ADD COLUMN IF NOT EXISTS score jsonb;
 ALTER TABLE matches ADD COLUMN IF NOT EXISTS recap jsonb;
+
+ALTER TABLE balls ADD COLUMN IF NOT EXISTS commentary_source text;
+ALTER TABLE balls ADD COLUMN IF NOT EXISTS commentary_provider text;
+ALTER TABLE balls ADD COLUMN IF NOT EXISTS commentary_model text;
+ALTER TABLE balls ADD COLUMN IF NOT EXISTS commentary_status text;
+ALTER TABLE balls ADD COLUMN IF NOT EXISTS commentary_generated_at timestamptz;
+
+CREATE TABLE IF NOT EXISTS commentary_jobs (
+  match_id text NOT NULL REFERENCES matches,
+  seq bigint NOT NULL,
+  status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','processing','done','fallback','expired')),
+  attempts int NOT NULL DEFAULT 0,
+  locked_at timestamptz,
+  available_at timestamptz NOT NULL DEFAULT now(),
+  last_error text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (match_id, seq),
+  FOREIGN KEY (match_id, seq) REFERENCES balls(match_id, seq) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS commentary_jobs_ready ON commentary_jobs(status, available_at, seq);

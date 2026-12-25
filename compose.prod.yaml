@@ -8,11 +8,38 @@ x-api: &api
     DATABASE_URL: postgres://krik:${POSTGRES_PASSWORD:?required}@db:5432/krikbuzz
     REDIS_URL: redis://redis:6379
     JWT_SECRET: ${JWT_SECRET:?required}
-    GEMINI_API_KEY: ${GEMINI_API_KEY:?required}
+    COMMENTARY_PROVIDERS: ${COMMENTARY_PROVIDERS:-local,groq}
+    MODERATION_PROVIDERS: ${MODERATION_PROVIDERS:-openai,groq,gemini}
+    ASK_PROVIDERS: ${ASK_PROVIDERS:-gemini}
+    SUMMARY_PROVIDERS: ${SUMMARY_PROVIDERS:-gemini}
+    AI_REQUIRE_VIEWER: ${AI_REQUIRE_VIEWER:-false}
+    COMMENTARY_DEADLINE_MS: ${COMMENTARY_DEADLINE_MS:-2800}
+    COMMENTARY_MAX_QUEUE: ${COMMENTARY_MAX_QUEUE:-20}
+    MAX_DAILY_COMMENTARY_CALLS: ${MAX_DAILY_COMMENTARY_CALLS:-150}
+    GEMINI_API_KEY: ${GEMINI_API_KEY:-}
     GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+    GEMINI_RPM: ${GEMINI_RPM:-5}
+    GEMINI_RPD: ${GEMINI_RPD:-100}
+    GEMINI_TPM: ${GEMINI_TPM:-250000}
+    GEMINI_TPD: ${GEMINI_TPD:-1000000}
     AI_RPD: ${AI_RPD:-100}
     AI_RPM: ${AI_RPM:-5}
-    MAX_DAILY_COMMENTARY_CALLS: ${MAX_DAILY_COMMENTARY_CALLS:-150}
+    AI_SUMMARY_RPD: ${AI_SUMMARY_RPD:-20}
+    GROQ_API_KEY: ${GROQ_API_KEY:-}
+    GROQ_MODEL: ${GROQ_MODEL:-llama-3.1-8b-instant}
+    GROQ_RPM: ${GROQ_RPM:-30}
+    GROQ_RPD: ${GROQ_RPD:-1000}
+    GROQ_TPM: ${GROQ_TPM:-6000}
+    GROQ_TPD: ${GROQ_TPD:-500000}
+    OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    OPENAI_MODERATION_MODEL: ${OPENAI_MODERATION_MODEL:-omni-moderation-latest}
+    OPENAI_MOD_RPM: ${OPENAI_MOD_RPM:-60}
+    OPENAI_MOD_RPD: ${OPENAI_MOD_RPD:-10000}
+    OPENAI_MOD_TPM: ${OPENAI_MOD_TPM:-100000}
+    OPENAI_MOD_TPD: ${OPENAI_MOD_TPD:-2000000}
+    LOCAL_LLM_URL: ${LOCAL_LLM_URL:-}
+    LOCAL_LLM_MODEL: ${LOCAL_LLM_MODEL:-qwen2.5-1.5b-instruct-q4_k_m}
+    LOCAL_LLM_API_KEY: ${LOCAL_LLM_API_KEY:-}
   healthcheck:
     test: ["CMD","node","-e","fetch('http://127.0.0.1:4000/api/health').then(r=>process.exit(r.ok?0:1))"]
     interval: 10s
@@ -39,6 +66,42 @@ services:
     healthcheck:
       test: ["CMD","redis-cli","ping"]
       interval: 5s
+  # Optional local commentary benchmark service (enabled ONLY with --profile local-llm).
+  # Download the pinned Qwen2.5-1.5B-Instruct Q4_K_M GGUF into the `models` volume before starting
+  # and verify its SHA-256 checksum out-of-band. Keep weights outside Git and release tarballs.
+  # Note: ~1.75 GB RSS and ~179% CPU (-t 2) measured on local Linux x86_64; benchmark carefully on 4 GB e2-medium.
+  qwen:
+    profiles: ["local-llm"]
+    image: ghcr.io/ggml-org/llama.cpp:server
+    restart: unless-stopped
+    command:
+      - "-m"
+      - "/models/qwen2.5-1.5b-instruct-q4_k_m.gguf"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8080"
+      - "-t"
+      - "2"
+      - "-np"
+      - "1"
+      - "-c"
+      - "256"
+      - "-b"
+      - "128"
+      - "-ub"
+      - "128"
+      - "--alias"
+      - "qwen2.5-1.5b-instruct-q4_k_m"
+    mem_limit: 2000m
+    cpus: 2.0
+    volumes:
+      - models:/models:ro
+    healthcheck:
+      test: ["CMD-SHELL","curl -fsS http://127.0.0.1:8080/health || exit 1"]
+      interval: 10s
+      timeout: 4s
+      retries: 12
   primary:
     <<: *api
     environment:
@@ -71,3 +134,4 @@ volumes:
   quota:
   database:
   certificates:
+  models:

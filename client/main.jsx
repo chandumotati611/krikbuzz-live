@@ -474,7 +474,50 @@ const COMM_FILTERS = [
   { id: 'extras', label: 'Extras' }
 ]
 
-function Live({ balls }) {
+function CricketBatIcon({ className = '', size = 16 }) {
+  return (
+    <svg
+      className={className}
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+    >
+      <g transform="rotate(38 12 12)">
+        <rect x="10.5" y="1.4" width="3" height="6.2" rx="1.2" fill="currentColor" opacity="0.88" />
+        <path
+          d="M10.5 7.2h3l2.2 2.4v10.8a2.1 2.1 0 0 1-2.1 2.1h-3.2a2.1 2.1 0 0 1-2.1-2.1V9.6l2.2-2.4Z"
+          fill="currentColor"
+        />
+      </g>
+    </svg>
+  )
+}
+
+function CricketBallIcon({ className = '', size = 15 }) {
+  return (
+    <svg
+      className={className}
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="9.5" fill="#dc2626" />
+      <g transform="rotate(-38 12 12)">
+        <line x1="12" y1="3.1" x2="12" y2="20.9" stroke="#ffffff" strokeWidth="1.5" strokeLinecap="round" opacity="0.92" />
+        <line x1="9.8" y1="6.2" x2="14.2" y2="6.2" stroke="#ffffff" strokeWidth="1.35" strokeLinecap="round" opacity="0.92" />
+        <line x1="9.4" y1="10" x2="14.6" y2="10" stroke="#ffffff" strokeWidth="1.35" strokeLinecap="round" opacity="0.92" />
+        <line x1="9.4" y1="14" x2="14.6" y2="14" stroke="#ffffff" strokeWidth="1.35" strokeLinecap="round" opacity="0.92" />
+        <line x1="9.8" y1="17.8" x2="14.2" y2="17.8" stroke="#ffffff" strokeWidth="1.35" strokeLinecap="round" opacity="0.92" />
+      </g>
+    </svg>
+  )
+}
+
+function Live({ balls, match }) {
   const [filter, setFilter] = useState('all')
   const last = balls[0]
   if (!last) {
@@ -484,7 +527,57 @@ function Live({ balls }) {
       </article>
     )
   }
-  const runs = balls.filter(x => x.batter === last.batter).reduce((n, x) => n + x.runsBatter, 0)
+
+  const batterStats = new Map()
+  const firstSeq = new Map()
+  const outBatters = new Set()
+  const bowlerStats = new Map()
+  for (let i = balls.length - 1; i >= 0; i--) {
+    const b = balls[i]
+    if (!firstSeq.has(b.batter)) firstSeq.set(b.batter, b.seq)
+    const bat = batterStats.get(b.batter) || { runs: 0, balls: 0 }
+    bat.runs += Number(b.runsBatter)
+    if (b.extraType !== 'wide') bat.balls += 1
+    batterStats.set(b.batter, bat)
+    if (b.isWicket) outBatters.add(b.batter)
+
+    const bowl = bowlerStats.get(b.bowler) || { runs: 0, wickets: 0, legalBalls: 0 }
+    bowl.runs += Number(b.runsBatter) + (b.extraType === 'wide' || b.extraType === 'noball' ? Number(b.runsExtra) : 0)
+    if (b.isWicket) bowl.wickets += 1
+    if (b.isLegal) bowl.legalBalls += 1
+    bowlerStats.set(b.bowler, bowl)
+  }
+
+  const seenNotOut = []
+  for (const b of balls) {
+    if (!outBatters.has(b.batter) && !seenNotOut.includes(b.batter)) seenNotOut.push(b.batter)
+  }
+
+  // On a wicket delivery, keep the dismissed batter visible & greyed out until the next ball arrives.
+  let crease = []
+  if (last.isWicket) {
+    const partnerName =
+      match?.survivingPartner && match.survivingPartner !== last.batter
+        ? match.survivingPartner
+        : seenNotOut[0] || (match?.partner && match.partner !== last.batter ? match.partner : null)
+    crease.push({ name: last.batter, onStrike: false, isOut: true })
+    if (partnerName) crease.push({ name: partnerName, onStrike: false, isOut: false })
+  } else {
+    const strikerName = match?.striker || seenNotOut[0] || last.batter
+    const partnerName =
+      match?.partner && match.partner !== strikerName
+        ? match.partner
+        : seenNotOut.find(n => n !== strikerName) || null
+    crease.push({ name: strikerName, onStrike: true, isOut: outBatters.has(strikerName) })
+    if (partnerName) crease.push({ name: partnerName, onStrike: false, isOut: outBatters.has(partnerName) })
+  }
+
+  // Keep batter rows in fixed batting-entry order — only the bat icon moves when strike rotates.
+  crease.sort((a, b) => (firstSeq.get(a.name) ?? Number.MAX_SAFE_INTEGER) - (firstSeq.get(b.name) ?? Number.MAX_SAFE_INTEGER))
+
+  const bowlerName = last.bowler
+  const bowlFig = bowlerStats.get(bowlerName) || { runs: 0, wickets: 0, legalBalls: 0 }
+  const bowlOvers = `${Math.floor(bowlFig.legalBalls / 6)}.${bowlFig.legalBalls % 6}`
 
   const overSummaries = new Map()
   for (const b of balls) {
@@ -510,16 +603,53 @@ function Live({ balls }) {
 
   return (
     <>
-      <article className="players">
-        <div>
-          <small>LAST BATTER</small>
-          <b>
-            {last.batter} · {runs} {runs === 1 ? 'run' : 'runs'}
-          </b>
+      <article className="players crease-card" aria-label="Batters and bowler">
+        <div className="crease-batters">
+          <small className="crease-label">
+            <CricketBatIcon className="icon-bat" size={14} />
+            BATTERS
+          </small>
+          <div className="crease-rows">
+            {crease.map(p => {
+              const st = batterStats.get(p.name) || { runs: 0, balls: 0 }
+              return (
+                <div
+                  key={p.name}
+                  className={
+                    'crease-row' +
+                    (p.onStrike ? ' is-striker' : '') +
+                    (p.isOut ? ' is-out' : '')
+                  }
+                >
+                  <span className="crease-name">
+                    {p.onStrike && !p.isOut ? (
+                      <CricketBatIcon className="strike-bat" size={14} />
+                    ) : (
+                      <span className="strike-spacer" aria-hidden="true" />
+                    )}
+                    <b className="player-text">{p.name}</b>
+                    {p.onStrike && !p.isOut && <span className="strike-star" aria-label="on strike">*</span>}
+                  </span>
+                  <span className="crease-fig">
+                    {p.isOut && <span className="out-tag">OUT</span>}
+                    <strong>{st.runs}</strong>
+                    <em>({st.balls})</em>
+                  </span>
+                </div>
+              )
+            })}
+          </div>
         </div>
-        <div>
-          <small>BOWLER</small>
-          <b>{last.bowler}</b>
+        <div className="crease-bowler">
+          <small className="crease-label right">
+            BOWLER
+            <CricketBallIcon className="icon-ball" size={13} />
+          </small>
+          <b className="bowler-name">{bowlerName}</b>
+          <span className="bowler-fig">
+            <strong>{bowlFig.wickets}-{bowlFig.runs}</strong>
+            <em>({bowlOvers})</em>
+          </span>
         </div>
       </article>
       <article>
@@ -1006,8 +1136,9 @@ function App() {
                   {m.recap && <details className="recap">
                     <summary>{m.recap.loop === m.loop ? 'Innings' : 'Previous match · Innings'} {m.recap.innings} highlights · {m.recap.score.runs}/{m.recap.score.wickets}</summary>
                     {m.recap.highlights.map(line => <p key={line}>{line}</p>)}
+                    <div className="recap-meta">{m.recap.source === 'model' ? `AI summary · ${m.recap.provider}` : 'Stats recap (template fallback)'}</div>
                   </details>}
-                  <Live balls={balls} />
+                  <Live balls={balls} match={m} />
                 </section>
 
                 <section
