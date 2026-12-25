@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "tsx watch server/index.ts",
     "build": "tsc && vite build client --outDir ../dist/web --emptyOutDir",
+    "watch:web": "vite build client --outDir ../dist/web --watch",
     "start": "node dist/index.js",
     "test": "tsx --test server/*.test.ts",
     "test:ws-load": "node --import tsx scripts/load.mjs",

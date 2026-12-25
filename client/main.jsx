@@ -223,6 +223,38 @@ function Dot({ ball }) {
 
 const total = balls => balls.reduce((n, x) => n + x.runsExtra + x.runsBatter, 0)
 
+function SparklesIcon({ size = 20, ...props }) {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true" {...props}>
+      <path fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 0 0-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 0 0 3.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 0 0 3.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 0 0-3.09 3.09m8.445-7.188L18 9.75l-.259-1.035a3.38 3.38 0 0 0-2.455-2.456L14.25 6l1.036-.259a3.38 3.38 0 0 0 2.455-2.456L18 2.25l.259 1.035a3.38 3.38 0 0 0 2.456 2.456L21.75 6l-1.035.259a3.38 3.38 0 0 0-2.456 2.456m-1.365 11.852L16.5 21.75l-.394-1.183a2.25 2.25 0 0 0-1.423-1.423L13.5 18.75l1.183-.394a2.25 2.25 0 0 0 1.423-1.423l.394-1.183l.394 1.183a2.25 2.25 0 0 0 1.423 1.423l1.183.394l-1.183.394a2.25 2.25 0 0 0-1.423 1.423"/>
+    </svg>
+  )
+}
+
+function CricketSeriesIcon({ size = 24 }) {
+  return (
+    <img
+      src="/icons/icc.png"
+      width={size}
+      height={size}
+      className="brand-logo"
+      alt=""
+      aria-hidden="true"
+    />
+  )
+}
+
+function TeamCrest({ name }) {
+  const key = String(name || '').toLowerCase()
+  const src = key.includes('india')
+    ? '/icons/bcci.png'
+    : key.includes('australia')
+      ? '/icons/aus.png'
+      : null
+  if (!src) return null
+  return <img src={src} className="team-crest" alt="" aria-hidden="true" />
+}
+
 function Score({ m, balls, first, openOvers }) {
   const s = m.score
   const last = balls[0]
@@ -230,22 +262,26 @@ function Score({ m, balls, first, openOvers }) {
   const chasing = m.innings === 2
   const meta = outcomeMeta(last)
 
-  function team(name, score) {
+  function team(name, score, right = false) {
     return (
-      <div className="team-col">
-        <small>{name}</small>
-        <div>
-          {score ? (
-            <>
-              <strong>
-                {score.runs}-{score.wickets}
-              </strong>{' '}
-              <span>({score.overs})</span>
-            </>
-          ) : (
-            <span>Yet to bat</span>
-          )}
+      <div className={'team-col' + (right ? ' is-right' : '')}>
+        {!right && <TeamCrest name={name} />}
+        <div className="team-info">
+          <small className="team-name-row">{name}</small>
+          <div>
+            {score ? (
+              <>
+                <strong>
+                  {score.runs}-{score.wickets}
+                </strong>{' '}
+                <span>({score.overs})</span>
+              </>
+            ) : (
+              <span>Yet to bat</span>
+            )}
+          </div>
         </div>
+        {right && <TeamCrest name={name} />}
       </div>
     )
   }
@@ -253,7 +289,7 @@ function Score({ m, balls, first, openOvers }) {
   return (
     <section className="hero" aria-live="polite">
       <div className="teams">
-        {team(m.teamA, chasing ? first : s)}
+        {team(m.teamA, chasing ? first : s, false)}
         <div
           key={last?.seq ?? 'init'}
           className={'ball-ticker ' + meta.kind}
@@ -262,7 +298,7 @@ function Score({ m, balls, first, openOvers }) {
           <span className="ticker-val">{meta.text}</span>
           <span className="ticker-sub">{meta.sub}</span>
         </div>
-        {team(m.teamB, chasing ? s : null)}
+        {team(m.teamB, chasing ? s : null, true)}
       </div>
       <div className="rates">
         {chasing
@@ -605,57 +641,51 @@ function Live({ balls, match }) {
     <>
       <article className="players crease-card" aria-label="Batters and bowler">
         <div className="crease-batters">
-          <small className="crease-label">
-            <CricketBatIcon className="icon-bat" size={14} />
-            BATTERS
-          </small>
-          <div className="crease-rows">
-            {crease.map(p => {
-              const st = batterStats.get(p.name) || { runs: 0, balls: 0 }
-              return (
-                <div
-                  key={p.name}
-                  className={
-                    'crease-row' +
-                    (p.onStrike ? ' is-striker' : '') +
-                    (p.isOut ? ' is-out' : '')
-                  }
-                >
-                  <span className="crease-name">
-                    {p.onStrike && !p.isOut ? (
-                      <CricketBatIcon className="strike-bat" size={14} />
-                    ) : (
-                      <span className="strike-spacer" aria-hidden="true" />
-                    )}
-                    <b className="player-text">{p.name}</b>
-                    {p.onStrike && !p.isOut && <span className="strike-star" aria-label="on strike">*</span>}
-                  </span>
-                  <span className="crease-fig">
-                    {p.isOut && <span className="out-tag">OUT</span>}
-                    <strong>{st.runs}</strong>
-                    <em>({st.balls})</em>
-                  </span>
-                </div>
-              )
-            })}
+          <div className="crease-head">
+            <small className="crease-label">BATTERS</small>
+            <small className="crease-label crease-col-stat">R (B)</small>
           </div>
+          {crease.map(p => {
+            const st = batterStats.get(p.name) || { runs: 0, balls: 0 }
+            return (
+              <div
+                key={p.name}
+                className={
+                  'crease-row' +
+                  (p.onStrike && !p.isOut ? ' is-striker' : '') +
+                  (p.isOut ? ' is-out' : '')
+                }
+              >
+                <span className="crease-name">
+                  <b className="player-text">{p.name}</b>
+                  {p.onStrike && !p.isOut && <CricketBatIcon className="strike-bat" size={14} />}
+                  {p.isOut && <span className="out-tag">OUT</span>}
+                </span>
+                <span className="crease-fig">
+                  <strong>{st.runs}</strong>
+                  <em>({st.balls})</em>
+                </span>
+              </div>
+            )
+          })}
         </div>
         <div className="crease-bowler">
-          <small className="crease-label right">
-            BOWLER
+          <small className="crease-label right">BOWLER</small>
+          <div className="crease-row bowler-row">
+            <b className="bowler-name">{bowlerName}</b>
+          </div>
+          <div className="crease-row bowler-row bowler-stats">
             <CricketBallIcon className="icon-ball" size={13} />
-          </small>
-          <b className="bowler-name">{bowlerName}</b>
-          <span className="bowler-fig">
-            <strong>{bowlFig.wickets}-{bowlFig.runs}</strong>
-            <em>({bowlOvers})</em>
-          </span>
+            <span className="bowler-fig">
+              <strong>{bowlFig.wickets}-{bowlFig.runs}</strong>
+              <em>({bowlOvers})</em>
+            </span>
+          </div>
         </div>
       </article>
       <article>
         <h3>
-          <Activity />
-          Ball by ball <small>Latest first</small>
+          Commentary <small>Latest first</small>
         </h3>
         <div className="commentary-filters" role="group" aria-label="Filter commentary">
           {COMM_FILTERS.map(f => (
@@ -721,10 +751,19 @@ function Live({ balls, match }) {
                         {eventLabel}
                       </span>
                     )}
+                    {!i && filter === 'all' && (
+                      <span className="ai-inline-badge" aria-label="AI commentary" title="AI commentary">
+                        <SparklesIcon size={15} />
+                      </span>
+                    )}
                   </div>
                   <p>{x.commentary}</p>
                 </div>
-                {!i && filter === 'all' && <Zap size={15} />}
+                {!i && filter === 'all' && (
+                  <span className="ai-glass-badge" aria-label="AI commentary" title="AI commentary">
+                    <SparklesIcon size={20} />
+                  </span>
+                )}
               </div>
             )
           })
@@ -1045,8 +1084,15 @@ function App() {
       <header>
         <div className="between">
           <b className="brand">
-            <Zap fill="currentColor" />
-            {m ? `${m.teamA.slice(0, 3).toUpperCase()} vs ${m.teamB.slice(0, 3).toUpperCase()}, T20` : 'Krikbuzz'}
+            <CricketSeriesIcon size={24} />
+            {m ? (
+              <span>
+                {m.teamA.slice(0, 3).toUpperCase()} vs {m.teamB.slice(0, 3).toUpperCase()}
+                <span className="brand-format">, T20</span>
+              </span>
+            ) : (
+              'Krikbuzz'
+            )}
           </b>
           <small className={online ? 'on' : ''}>● {online ? 'LIVE' : 'CONNECTING'}</small>
           <div className="header-actions">
@@ -1133,10 +1179,15 @@ function App() {
                   aria-labelledby="tab-live"
                   aria-hidden={tabIndex !== 0}
                 >
-                  {m.recap && <details className="recap">
-                    <summary>{m.recap.loop === m.loop ? 'Innings' : 'Previous match · Innings'} {m.recap.innings} highlights · {m.recap.score.runs}/{m.recap.score.wickets}</summary>
+                  {m.recap && m.recap.loop === m.loop && <details className="recap">
+                    <summary>
+                      <span className="recap-title">
+                        <Sparkles size={14} className="recap-ai-icon" aria-hidden="true" />
+                        Innings {m.recap.innings} highlights · {m.recap.score.runs}/{m.recap.score.wickets}
+                      </span>
+                      <span className='recap-hint'/>
+                    </summary>
                     {m.recap.highlights.map(line => <p key={line}>{line}</p>)}
-                    <div className="recap-meta">{m.recap.source === 'model' ? `AI summary · ${m.recap.provider}` : 'Stats recap (template fallback)'}</div>
                   </details>}
                   <Live balls={balls} match={m} />
                 </section>

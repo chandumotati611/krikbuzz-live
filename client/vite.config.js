@@ -9,6 +9,7 @@ export default {
     enforce: 'post',
     generateBundle(_, bundle) {
       const shell = ['/', '/manifest.webmanifest', '/icon.svg',
+        '/icons/icc.png', '/icons/bcci.png', '/icons/aus.png',
         ...Object.keys(bundle).filter(name => name.startsWith('assets/')).map(name => '/' + name)]
       const revision = createHash('sha256').update(JSON.stringify(shell))
         .update(bundle['index.html'].source).digest('hex').slice(0,16)
