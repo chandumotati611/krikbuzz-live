@@ -2194,3 +2194,144 @@ form button[data-slot='button'] {
     display: none;
   }
 }
+
+@media (max-width: 480px) {
+  body {
+    font-size: 13.5px;
+  }
+
+  nav {
+    gap: 15px;
+    padding-inline: 14px;
+  }
+
+  nav button[data-slot='button'] {
+    height: 42px;
+    font-size: 13px;
+  }
+
+  .brand {
+    font-size: 14.5px;
+  }
+
+  header small {
+    font-size: 10.5px;
+  }
+
+  .user-trigger {
+    height: 30px;
+    font-size: 11.5px;
+  }
+
+  .icon-toggle {
+    width: 30px;
+    height: 30px;
+  }
+
+  .teams {
+    padding: 14px 14px;
+  }
+
+  .teams .team-name-row {
+    font-size: 12.5px;
+    margin-bottom: 1px;
+  }
+
+  .teams strong {
+    font-size: 19px;
+  }
+
+  .teams .team-info span {
+    font-size: 11.5px;
+  }
+
+  .ball-ticker {
+    min-width: 60px;
+    height: 54px;
+    border-radius: 12px;
+    padding: 3px 8px;
+  }
+
+  .teams .ball-ticker .ticker-val {
+    font-size: 23px;
+  }
+
+  .teams .ball-ticker.extra .ticker-val {
+    font-size: 17px;
+  }
+
+  .teams .ball-ticker .ticker-sub {
+    font-size: 8px;
+    margin-top: 2px;
+  }
+
+  .rates {
+    padding: 9px 12px;
+    font-size: 12px;
+  }
+
+  .rates span {
+    font-size: 11.5px;
+  }
+
+  .over {
+    padding: 8px 12px;
+    font-size: 12px;
+  }
+
+  .players.crease-card {
+    padding: 11px 12px;
+  }
+
+  .players .crease-label {
+    font-size: 9.5px;
+  }
+
+  .players .player-text,
+  .players .bowler-name,
+  .players .crease-fig strong,
+  .players .bowler-fig strong {
+    font-size: 12px;
+  }
+
+  .players .crease-fig em,
+  .players .bowler-fig em {
+    font-size: 10.5px;
+  }
+
+  h3 {
+    font-size: 15.5px;
+  }
+
+  h3 small {
+    font-size: 11.5px;
+  }
+
+  .filter-pill {
+    padding: 4px 10px;
+    font-size: 11.5px;
+  }
+
+  .delivery {
+    padding: 11px 0;
+  }
+
+  .delivery > span:first-child {
+    width: 24px;
+    font-size: 11px;
+  }
+
+  .delivery-meta small {
+    font-size: 11.5px;
+  }
+
+  .delivery p {
+    font-size: 13px;
+    line-height: 1.38;
+  }
+
+  .event-tag {
+    font-size: 9px;
+    padding: 1px 5px;
+  }
+}
