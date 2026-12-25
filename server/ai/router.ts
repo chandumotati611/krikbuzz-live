@@ -111,8 +111,9 @@ export function createAiRouter(opts: RouterOptions) {
         continue;
       }
       if (res.outcome === 'unavailable') {
-        // Short circuit-break to avoid hammering a failing provider.
-        await opts.budget.setBackoff(client.name, client.model, res.retryAfterMs ?? 15_000);
+        // Short circuit-break to avoid hammering a failing provider (faster recovery for local container).
+        const fallbackBackoff = client.name === 'local' ? 2_000 : 15_000;
+        await opts.budget.setBackoff(client.name, client.model, res.retryAfterMs ?? fallbackBackoff);
         opts.metrics.record(req.task, 'unavailable', res.latencyMs);
         last = res;
         continue;

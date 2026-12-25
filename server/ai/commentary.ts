@@ -193,40 +193,40 @@ function buildCommentaryPrompt(ball: Ball): { system: string; prompt: string } {
   let fact: string;
   if (ball.isWicket) {
     fact = pickVariant(ball, [
-      `Bowler ${ball.bowler} bowls batter ${ball.batter} for a wicket.`,
-      `Wicket! Bowler ${ball.bowler} rattles the stumps and bowls batter ${ball.batter}.`
+      `Wicket! ${ball.bowler} bowls ${ball.batter}, out.`,
+      `Wicket! ${ball.bowler} rattles the stumps and bowls ${ball.batter}.`
     ]);
   } else if (ball.extraType === 'wide') {
-    fact = `Wide ball by bowler ${ball.bowler} to ${ball.batter}. ${total} extra ${total === 1 ? 'run' : 'runs'}.`;
+    fact = `Wide ball by ${ball.bowler} to ${ball.batter}. ${total} extra ${total === 1 ? 'run' : 'runs'}.`;
   } else if (ball.extraType === 'noball') {
-    fact = `No ball by bowler ${ball.bowler} to ${ball.batter}. ${total} extra ${total === 1 ? 'run' : 'runs'}${bat ? ` (${bat} off the bat)` : ''}.`;
+    fact = `No ball by ${ball.bowler} to ${ball.batter}. ${total} extra ${total === 1 ? 'run' : 'runs'}${bat ? ` (${bat} bat)` : ''}.`;
   } else if (ball.extraType === 'bye') {
-    fact = `Bye, ${total} extra ${total === 1 ? 'run' : 'runs'} off bowler ${ball.bowler} with ${ball.batter} batting.`;
+    fact = `Bye. ${total} extra ${total === 1 ? 'run' : 'runs'} off ${ball.bowler} with ${ball.batter} batting.`;
   } else if (ball.extraType === 'legbye') {
-    fact = `Leg bye, ${total} extra ${total === 1 ? 'run' : 'runs'} off bowler ${ball.bowler} with ${ball.batter} batting.`;
+    fact = `Leg bye. ${total} extra ${total === 1 ? 'run' : 'runs'} off ${ball.bowler} with ${ball.batter} batting.`;
   } else if (bat === 0) {
     fact = pickVariant(ball, [
-      `Tight dot ball by bowler ${ball.bowler} to batter ${ball.batter}. 0 runs.`,
-      `Dot ball by bowler ${ball.bowler}, keeps batter ${ball.batter} quiet. 0 runs.`
+      `Tight dot ball by ${ball.bowler} to ${ball.batter}. 0 runs.`,
+      `Dot ball by ${ball.bowler}, keeps ${ball.batter} quiet. 0 runs.`
     ]);
   } else if (bat === 1) {
-    fact = `Batter ${ball.batter} takes a single (1 run) off bowler ${ball.bowler}.`;
+    fact = `${ball.batter} takes a single (1 run) off ${ball.bowler}.`;
   } else if (bat === 4) {
     fact = pickVariant(ball, [
-      `Four runs! Batter ${ball.batter} finds the rope off bowler ${ball.bowler}.`,
-      `Boundary for four (4 runs) by batter ${ball.batter} off bowler ${ball.bowler}.`
+      `Four runs! ${ball.batter} finds the rope off ${ball.bowler}.`,
+      `Boundary for four! ${ball.batter} hits 4 runs off ${ball.bowler}.`
     ]);
   } else if (bat === 6) {
     fact = pickVariant(ball, [
-      `Six runs! Batter ${ball.batter} sends it over the rope off bowler ${ball.bowler}.`,
-      `Maximum for six (6 runs)! Batter ${ball.batter} clears the rope off bowler ${ball.bowler}.`
+      `Six runs! ${ball.batter} sends it over the rope off ${ball.bowler}.`,
+      `Maximum, six runs! ${ball.batter} clears the rope off ${ball.bowler}.`
     ]);
   } else {
-    fact = `Batter ${ball.batter} scores ${bat} runs off bowler ${ball.bowler}.`;
+    fact = `${ball.batter} scores ${bat} runs off ${ball.bowler}.`;
   }
   return {
     system:
-      'Rewrite this cricket delivery fact as one crisp, lively commentary sentence (max 14 words). Keep the exact bowler, batter, and outcome. Add no other details.',
+      'Rewrite as one crisp cricket commentary sentence (max 11 words). Keep exact bowler, batter, and outcome only.',
     prompt: fact
   };
 }
@@ -235,7 +235,7 @@ export async function generateBallCommentary(
   ball: Ball,
   router: AiRouter,
   deadlineMs: number,
-  maxOutputTokens = 28
+  maxOutputTokens = 22
 ): Promise<{
   commentary: string;
   source: CommentarySource;
@@ -330,11 +330,11 @@ export type CommentaryWorkerOptions = {
  * - Expires old/excess backlog instead of doing catch-up inference storms
  */
 export function createCommentaryWorker(opts: CommentaryWorkerOptions) {
-  const deadlineMs = opts.deadlineMs ?? Number(process.env.COMMENTARY_DEADLINE_MS || 2800);
+  const deadlineMs = opts.deadlineMs ?? Number(process.env.COMMENTARY_DEADLINE_MS || 6000);
   const maxQueue = opts.maxQueue ?? Number(process.env.COMMENTARY_MAX_QUEUE || 20);
   const pollMs = opts.pollMs ?? 400;
   const staleLockMs = opts.staleLockMs ?? 30_000;
-  const maxOutputTokens = opts.maxOutputTokens ?? 28;
+  const maxOutputTokens = opts.maxOutputTokens ?? 22;
   let running = false;
   let timer: NodeJS.Timeout | undefined;
   let stopped = false;

@@ -275,7 +275,7 @@ function CommentaryText({ ball, isLatest }) {
 
   useEffect(() => {
     if (!waitingForAi) return
-    const id = setTimeout(() => setTimedOut(true), 5000)
+    const id = setTimeout(() => setTimedOut(true), 6500)
     return () => clearTimeout(id)
   }, [waitingForAi, ball.seq])
 
