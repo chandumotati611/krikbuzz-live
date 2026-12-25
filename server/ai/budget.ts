@@ -60,10 +60,14 @@ function backgroundCaps(task: AiTask, scope: LimitScope) {
     return { rpm: summaryRpm, rpd: summaryRpd };
   }
   if (task === 'commentary') {
-    const maxDaily = intEnv('MAX_DAILY_COMMENTARY_CALLS', scope.provider === 'local' ? scope.rpd : 150);
-    const reserveInteractive = scope.provider === 'local' ? 0 : Math.max(1, Math.floor(scope.rpd * 0.2));
+    if (scope.provider === 'local') {
+      // MAX_DAILY_COMMENTARY_CALLS protects hosted API quotas; local inference is capped by LOCAL_LLM_RPD/RPM.
+      return { rpm: scope.rpm, rpd: scope.rpd };
+    }
+    const maxDaily = intEnv('MAX_DAILY_COMMENTARY_CALLS', 150);
+    const reserveInteractive = Math.max(1, Math.floor(scope.rpd * 0.2));
     const commRpd = Math.max(0, Math.min(maxDaily, scope.rpd - reserveInteractive));
-    const commRpm = scope.provider === 'local' ? scope.rpm : Math.max(1, Math.floor(scope.rpm * 0.7));
+    const commRpm = Math.max(1, Math.floor(scope.rpm * 0.7));
     return { rpm: commRpm, rpd: commRpd };
   }
   return null;

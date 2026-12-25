@@ -211,6 +211,26 @@ test('router handles 429 Retry-After, timeout, malformed output, and quota isola
   const r2 = await tokBudget.reserve({ task: 'ask', provider: 'g', model: 'gm', estimatedTokens: 20 });
   assert.equal(r2.allowed, false);
   assert.equal(r2.reason, 'tpm');
+
+  // Local provider must not be throttled by MAX_DAILY_COMMENTARY_CALLS (meant for hosted quotas).
+  const prevMaxDaily = process.env.MAX_DAILY_COMMENTARY_CALLS;
+  process.env.MAX_DAILY_COMMENTARY_CALLS = '2';
+  try {
+    const localBudget = createMemoryBudget(
+      () => true,
+      { local: { rpm: 10, rpd: 5, tpm: 1000, tpd: 1000 } },
+      () => now
+    );
+    for (let i = 0; i < 4; i++) {
+      assert.equal(
+        (await localBudget.reserve({ task: 'commentary', provider: 'local', model: 'q', estimatedTokens: 10 })).allowed,
+        true
+      );
+    }
+  } finally {
+    if (prevMaxDaily === undefined) delete process.env.MAX_DAILY_COMMENTARY_CALLS;
+    else process.env.MAX_DAILY_COMMENTARY_CALLS = prevMaxDaily;
+  }
 });
 
 test('moderation handles English/Hindi/Hinglish abuse, benign cricket banter, cache, and fail-closed 503', async t => {
