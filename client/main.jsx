@@ -102,7 +102,7 @@ function useFeed() {
   }, [match, balls, online])
 
   useEffect(() => {
-    let ws, timer, closed = false, cursor, loop, retries = 0
+    let ws, timer, closed = false, cursor, loop, initialHead = -1, retries = 0
     function addChat(list) {
       setChat(old =>
         Array.from(new Map([...old, ...list].map(m => [m.id, m])).values())
@@ -117,6 +117,7 @@ function useFeed() {
           const resume = saved.match && saved.match.seq <= m.seq && saved.match.loop === m.loop
           cursor = resume ? saved.match.seq : Math.max(0, m.seq - 340)
           if (!resume) setBalls([])
+          initialHead = m.seq
           loop = m.loop
           setMatch(m)
         }
@@ -142,7 +143,20 @@ function useFeed() {
           if (b.type === 'leaderboard' && b.loop === loop) return setBoard(b.leaderboard)
           if (b.type === 'commentary') {
             return setBalls(old =>
-              old.map(x => (x.seq === b.seq ? { ...x, commentary: b.commentary } : x))
+              old.map(x =>
+                x.seq === b.seq
+                  ? {
+                      ...x,
+                      commentary: b.commentary,
+                      commentarySource: b.commentarySource ?? x.commentarySource,
+                      commentaryProvider: b.commentaryProvider ?? x.commentaryProvider,
+                      commentaryModel: b.commentaryModel ?? x.commentaryModel,
+                      commentaryStatus: b.commentaryStatus ?? 'done',
+                      commentaryGeneratedAt: b.commentaryGeneratedAt ?? x.commentaryGeneratedAt,
+                      _liveTyped: true
+                    }
+                  : x
+              )
             )
           }
           if (b.type !== 'ball' || b.seq <= cursor) return
@@ -153,6 +167,10 @@ function useFeed() {
             loop = b.loop
             setBoard([])
           }
+          const ballItem =
+            b.seq > initialHead && b.commentaryStatus === 'pending'
+              ? { ...b, _awaitingCommentary: true }
+              : b
           setMatch(m =>
             b.seq < m.seq
               ? m
@@ -162,7 +180,7 @@ function useFeed() {
                   target: b.innings === 1 ? null : m.innings === 1 ? m.score.runs + 1 : m.target
                 }
           )
-          setBalls(old => [b, ...old].filter(x => x.loop === b.loop).slice(0, 340))
+          setBalls(old => [ballItem, ...old].filter(x => x.loop === b.loop).slice(0, 340))
         }
         ws.onclose = retry
       } catch {
@@ -222,6 +240,124 @@ function Dot({ ball }) {
 }
 
 const total = balls => balls.reduce((n, x) => n + x.runsExtra + x.runsBatter, 0)
+
+const typedCommentarySeqs = new Set()
+
+function markTypedSeq(seq) {
+  typedCommentarySeqs.add(seq)
+  if (typedCommentarySeqs.size > 400) {
+    typedCommentarySeqs.delete(typedCommentarySeqs.values().next().value)
+  }
+}
+
+function prefersReducedMotion() {
+  return typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+}
+
+function CommentaryText({ ball, isLatest }) {
+  const [timedOut, setTimedOut] = useState(false)
+  const text = ball.commentary || ''
+  const waitingForAi =
+    ball.commentaryStatus === 'pending' &&
+    !ball._liveTyped &&
+    isLatest &&
+    !timedOut
+
+  const shouldAnimate =
+    isLatest &&
+    Boolean(ball._liveTyped) &&
+    Boolean(text) &&
+    !typedCommentarySeqs.has(ball.seq) &&
+    !prefersReducedMotion()
+
+  const [typedLen, setTypedLen] = useState(() => (shouldAnimate ? 0 : text.length))
+  const activeKeyRef = useRef('')
+
+  useEffect(() => {
+    if (!waitingForAi) return
+    const id = setTimeout(() => setTimedOut(true), 5000)
+    return () => clearTimeout(id)
+  }, [waitingForAi, ball.seq])
+
+  useEffect(() => {
+    if (waitingForAi) return
+    if (!shouldAnimate) {
+      setTypedLen(text.length)
+      if (ball._liveTyped) markTypedSeq(ball.seq)
+      return
+    }
+    const key = ball.seq + ':' + text
+    if (activeKeyRef.current === key) return
+    activeKeyRef.current = key
+    const durationMs = Math.max(220, Math.min(400, text.length * 7))
+    const startedAt = performance.now()
+    let raf = 0
+    setTypedLen(0)
+    const tick = now => {
+      const progress = Math.min(1, (now - startedAt) / durationMs)
+      const next = Math.ceil(progress * text.length)
+      if (progress >= 1) {
+        setTypedLen(text.length)
+        markTypedSeq(ball.seq)
+        return
+      }
+      setTypedLen(next)
+      raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [waitingForAi, shouldAnimate, ball.seq, ball._liveTyped, text])
+
+  if (waitingForAi) {
+    return (
+      <p className="commentary-generating" aria-label="Loading commentary">
+        <span className="typing-wave" aria-hidden="true">
+          <span />
+          <span />
+          <span />
+        </span>
+      </p>
+    )
+  }
+
+  const key = ball.seq + ':' + text
+  const isTyping = shouldAnimate && (activeKeyRef.current !== key || typedLen < text.length)
+  if (!isTyping) return <p>{text}</p>
+  const shownLen = activeKeyRef.current !== key ? 0 : typedLen
+
+  // Pre-reserve every word's final line position with invisible remaining chars
+  // so words never start on line 1 and jump to line 2 while typing.
+  const tokens = text.split(/(\s+)/)
+  let offset = 0
+  const nodes = tokens.map((tok, i) => {
+    const start = offset
+    offset += tok.length
+    if (!tok) return null
+    if (/^\s+$/.test(tok)) return <React.Fragment key={i}>{tok}</React.Fragment>
+    const visCount = Math.max(0, Math.min(tok.length, shownLen - start))
+    const shown = tok.slice(0, visCount)
+    const rest = tok.slice(visCount)
+    const showCaretHere = shownLen >= start && shownLen <= start + tok.length
+    return (
+      <span className="tw-word" key={i}>
+        {shown}
+        {showCaretHere && (
+          <span className="tw-caret-anchor">
+            <span className="type-caret" />
+          </span>
+        )}
+        {rest && <span className="tw-ghost">{rest}</span>}
+      </span>
+    )
+  })
+
+  return (
+    <p className="commentary-typing">
+      <span className="sr-only">{text}</span>
+      <span aria-hidden="true">{nodes}</span>
+    </p>
+  )
+}
 
 function SparklesIcon({ size = 20, ...props }) {
   return (
@@ -752,15 +888,23 @@ function Live({ balls, match }) {
                       </span>
                     )}
                     {!i && filter === 'all' && (
-                      <span className="ai-inline-badge" aria-label="AI commentary" title="AI commentary">
+                      <span
+                        className={'ai-inline-badge' + (x.commentaryStatus === 'pending' && !x._liveTyped ? ' is-generating' : '')}
+                        aria-label="AI commentary"
+                        title="AI commentary"
+                      >
                         <SparklesIcon size={15} />
                       </span>
                     )}
                   </div>
-                  <p>{x.commentary}</p>
+                  <CommentaryText ball={x} isLatest={!i && filter === 'all'} />
                 </div>
                 {!i && filter === 'all' && (
-                  <span className="ai-glass-badge" aria-label="AI commentary" title="AI commentary">
+                  <span
+                    className={'ai-glass-badge' + (x.commentaryStatus === 'pending' && !x._liveTyped ? ' is-generating' : '')}
+                    aria-label="AI commentary"
+                    title="AI commentary"
+                  >
                     <SparklesIcon size={20} />
                   </span>
                 )}
