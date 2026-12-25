@@ -17,7 +17,7 @@ export type CommentaryUpdate = {
 };
 
 const BANNED_SPECULATION =
-  /\b(cover drive|square cut|pull shot|hook shot|sweep shot|mid[- ]?wicket|mid[- ]?off|mid[- ]?on|long[- ]?on|long[- ]?off|fine leg|third man|deep extra|slip|leg side|off side|crowd|stadium|roars|erupts|record|century|fifty|hat[- ]?trick|world cup|series|tournament|injury|weather|form|career|unbelievable|historic|legendary|captain|coach|umpire|victory|leg before|only batter|only bowler|yorker|bouncer|short[- ]?pitched|brilliant)\b/i;
+  /\b(cover drive|square cut|pull shot|hook shot|sweep shot|mid[- ]?wicket|mid[- ]?off|mid[- ]?on|long[- ]?on|long[- ]?off|fine leg|third man|deep extra|slip|leg side|off side|crowd|stadium|roars|erupts|record|century|fifty|hat[- ]?trick|world cup|series|tournament|injury|weather|form|career|unbelievable|historic|legendary|captain|coach|umpire|victory|leg before|only batter|only bowler|yorker|bouncer|short[- ]?pitched|brilliant|dropped|drops it)\b/i;
 
 const REQUIRED_OUTCOME_PATTERNS: Record<string, RegExp> = {
   wicket: /\b(wicket|bowled|out|stumps|dismissed)\b/i,
@@ -43,9 +43,18 @@ function outcomeKey(ball: Ball): string {
   return String(ball.runsBatter);
 }
 
+function pickVariant(ball: Ball, variants: string[]): string {
+  const idx = Math.abs(Number(ball.seq) || 0) % variants.length;
+  return variants[idx];
+}
+
 export function templateCommentary(ball: Ball): string {
   if (ball.isWicket) {
-    return `${ball.bowler} bowls ${ball.batter}! Wicket.`;
+    return pickVariant(ball, [
+      `${ball.bowler} bowls ${ball.batter}! Wicket.`,
+      `Wicket! ${ball.bowler} gets the breakthrough — ${ball.batter} is bowled!`,
+      `${ball.bowler} bowls ${ball.batter}! Stumps rattled, wicket!`
+    ]);
   }
   if (ball.extraType === 'wide') {
     const total = Number(ball.runsBatter) + Number(ball.runsExtra);
@@ -64,10 +73,37 @@ export function templateCommentary(ball: Ball): string {
     return `Leg bye — ${total} ${total === 1 ? 'run' : 'runs'} off ${ball.bowler}.`;
   }
   const bat = Number(ball.runsBatter);
-  if (bat === 0) return `Dot ball — ${ball.bowler} to ${ball.batter}.`;
-  if (bat === 1) return `Single taken by ${ball.batter} off ${ball.bowler}.`;
-  if (bat === 4) return `Four runs! ${ball.batter} scores four off ${ball.bowler}.`;
-  if (bat === 6) return `Six runs! ${ball.batter} hits six off ${ball.bowler}.`;
+  if (bat === 0) {
+    return pickVariant(ball, [
+      `Dot ball — ${ball.bowler} to ${ball.batter}.`,
+      `Dot ball — ${ball.bowler} keeps ${ball.batter} quiet.`,
+      `No run — tight dot ball from ${ball.bowler} to ${ball.batter}.`,
+      `Dot ball! ${ball.bowler} builds pressure on ${ball.batter}.`
+    ]);
+  }
+  if (bat === 1) {
+    return pickVariant(ball, [
+      `Single taken by ${ball.batter} off ${ball.bowler}.`,
+      `One run — ${ball.batter} keeps it moving off ${ball.bowler}.`,
+      `Single! ${ball.batter} rotates strike off ${ball.bowler}.`
+    ]);
+  }
+  if (bat === 4) {
+    return pickVariant(ball, [
+      `Four! ${ball.batter} finds the rope off ${ball.bowler}!`,
+      `Boundary! ${ball.batter} sends it racing to the rope for four off ${ball.bowler}.`,
+      `Four runs! Cleanly dispatched by ${ball.batter} off ${ball.bowler}.`,
+      `Four runs! ${ball.batter} powers ${ball.bowler} to the boundary.`
+    ]);
+  }
+  if (bat === 6) {
+    return pickVariant(ball, [
+      `Six! ${ball.batter} sends it over the rope off ${ball.bowler}!`,
+      `Maximum! ${ball.batter} clears the rope off ${ball.bowler}!`,
+      `Over the rope for six! ${ball.batter} launches ${ball.bowler}.`,
+      `Six runs! Dispatched over the rope by ${ball.batter} off ${ball.bowler}.`
+    ]);
+  }
   return `${bat} runs for ${ball.batter} off ${ball.bowler}.`;
 }
 
@@ -105,7 +141,9 @@ export function validateCommentaryLine(text: string, ball: Ball): boolean {
   if (extra !== 'noball' && /\bno[- ]?ball\b/i.test(clean)) return false;
   if (extra !== 'legbye' && /\bleg[- ]?byes?\b/i.test(clean)) return false;
   if (extra !== 'bye' && /\b(?<!leg[- ])byes?\b/i.test(clean)) return false;
+  if ((isWicket || extra || runsBatter !== 0) && /\bdot\b/i.test(clean)) return false;
   if (!isWicket && !extra && runsBatter === 0 && /\b(single|four|six|boundary|maximum)\b/i.test(clean)) return false;
+  if (runsBatter !== 4 && runsBatter !== 6 && /\b(boundary|rope)\b/i.test(clean)) return false;
   if (runsBatter !== 4 && /\b(four|4 runs)\b/i.test(clean)) return false;
   if (runsBatter !== 6 && /\b(six|6 runs|maximum)\b/i.test(clean)) return false;
 
@@ -154,7 +192,10 @@ function buildCommentaryPrompt(ball: Ball): { system: string; prompt: string } {
   const total = bat + Number(ball.runsExtra);
   let fact: string;
   if (ball.isWicket) {
-    fact = `Bowler ${ball.bowler} bowled batter ${ball.batter} for a wicket.`;
+    fact = pickVariant(ball, [
+      `Bowler ${ball.bowler} bowls batter ${ball.batter} for a wicket.`,
+      `Wicket! Bowler ${ball.bowler} rattles the stumps and bowls batter ${ball.batter}.`
+    ]);
   } else if (ball.extraType === 'wide') {
     fact = `Wide ball by bowler ${ball.bowler} to ${ball.batter}. ${total} extra ${total === 1 ? 'run' : 'runs'}.`;
   } else if (ball.extraType === 'noball') {
@@ -164,19 +205,28 @@ function buildCommentaryPrompt(ball: Ball): { system: string; prompt: string } {
   } else if (ball.extraType === 'legbye') {
     fact = `Leg bye, ${total} extra ${total === 1 ? 'run' : 'runs'} off bowler ${ball.bowler} with ${ball.batter} batting.`;
   } else if (bat === 0) {
-    fact = `Dot ball by bowler ${ball.bowler} to batter ${ball.batter}. 0 runs.`;
+    fact = pickVariant(ball, [
+      `Tight dot ball by bowler ${ball.bowler} to batter ${ball.batter}. 0 runs.`,
+      `Dot ball by bowler ${ball.bowler}, keeps batter ${ball.batter} quiet. 0 runs.`
+    ]);
   } else if (bat === 1) {
     fact = `Batter ${ball.batter} takes a single (1 run) off bowler ${ball.bowler}.`;
   } else if (bat === 4) {
-    fact = `Batter ${ball.batter} hits a four (4 runs) off bowler ${ball.bowler}.`;
+    fact = pickVariant(ball, [
+      `Four runs! Batter ${ball.batter} finds the rope off bowler ${ball.bowler}.`,
+      `Boundary for four (4 runs) by batter ${ball.batter} off bowler ${ball.bowler}.`
+    ]);
   } else if (bat === 6) {
-    fact = `Batter ${ball.batter} hits a six (6 runs) off bowler ${ball.bowler}.`;
+    fact = pickVariant(ball, [
+      `Six runs! Batter ${ball.batter} sends it over the rope off bowler ${ball.bowler}.`,
+      `Maximum for six (6 runs)! Batter ${ball.batter} clears the rope off bowler ${ball.bowler}.`
+    ]);
   } else {
     fact = `Batter ${ball.batter} scores ${bat} runs off bowler ${ball.bowler}.`;
   }
   return {
     system:
-      'Rewrite this cricket delivery fact as one crisp, accurate commentary sentence (max 14 words). Keep the exact bowler, batter, and outcome. Add no other details.',
+      'Rewrite this cricket delivery fact as one crisp, lively commentary sentence (max 14 words). Keep the exact bowler, batter, and outcome. Add no other details.',
     prompt: fact
   };
 }

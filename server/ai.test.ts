@@ -71,7 +71,14 @@ test('commentary validator covers every legal outcome and rejects hallucinations
   for (const [patch, validLine] of cases) {
     const ball = makeBall(patch);
     assert.equal(validateCommentaryLine(validLine, ball), true, `Expected valid: ${validLine}`);
-    assert.equal(validateCommentaryLine(templateCommentary(ball), ball), true, `Template invalid for ${JSON.stringify(patch)}`);
+    for (let seq = 1; seq <= 4; seq++) {
+      const variant = makeBall({ ...patch, seq });
+      assert.equal(
+        validateCommentaryLine(templateCommentary(variant), variant),
+        true,
+        `Template invalid for ${JSON.stringify(patch)} seq=${seq}: ${templateCommentary(variant)}`
+      );
+    }
   }
 
   const fourBall = makeBall({ runsBatter: 4, score: { runs: 4, wickets: 0, legalBalls: 1, overs: '0.1', runRate: 24 } });
@@ -96,6 +103,12 @@ test('commentary validator covers every legal outcome and rejects hallucinations
   assert.equal(validateCommentaryLine('Virat Kohli got out with a no-ball, scoring 1 run.', makeBall({ isLegal: false, extraType: 'noball', runsExtra: 1, batter: 'Virat Kohli' })), false);
   assert.equal(validateCommentaryLine('Virat Kohli got a BYE after Josh Hazlewood bowled him.', makeBall({ extraType: 'bye', runsExtra: 1, batter: 'Virat Kohli', bowler: 'Josh Hazlewood' })), false);
   assert.equal(validateCommentaryLine('Adam Zampa bowled Yashasvi Jaiswal and he was caught at second slip, resulting in a wicket.', makeBall({ isWicket: true, wicketType: 'bowled', batter: 'Yashasvi Jaiswal', bowler: 'Adam Zampa' })), false);
+  // Prevent cross-outcome prompt bleed on boundary/dot phrases:
+  assert.equal(validateCommentaryLine('Pat Cummins took a wicket off his tight dot ball.', makeBall({ isWicket: true, wicketType: 'bowled', batter: 'Rohit Sharma', bowler: 'Pat Cummins' })), false);
+  assert.equal(validateCommentaryLine('Leg bye, extra run off Pat Cummins, Rohit Sharma scores boundary.', makeBall({ extraType: 'legbye', runsExtra: 1, batter: 'Rohit Sharma', bowler: 'Pat Cummins' })), false);
+  assert.equal(validateCommentaryLine('Rohit Sharma drives over the rope, sending six! Pat Cummins drops it.', makeBall({ runsBatter: 6, batter: 'Rohit Sharma', bowler: 'Pat Cummins' })), false);
+  assert.equal(validateCommentaryLine('Six! Rohit Sharma sends it over the rope off Pat Cummins!', makeBall({ runsBatter: 6, batter: 'Rohit Sharma', bowler: 'Pat Cummins' })), true);
+  assert.equal(validateCommentaryLine('Four! Rohit Sharma finds the rope off Pat Cummins!', makeBall({ runsBatter: 4, batter: 'Rohit Sharma', bowler: 'Pat Cummins' })), true);
 });
 
 test('router handles 429 Retry-After, timeout, malformed output, and quota isolation', async () => {
@@ -239,7 +252,7 @@ test('moderation handles English/Hindi/Hinglish abuse, benign cricket banter, ca
   const events: Event[] = [];
   const emptyAi = createAiService({
     providers: {},
-    routes: { chat: ['openai', 'groq', 'gemini'], commentary: [], ask: [], summary: [] }
+    routes: { chat: ['openai', 'gemini'], commentary: [], ask: [], summary: [] }
   });
   const app = createApp(db, 's'.repeat(32), e => events.push(e), emptyAi);
   const api = request(app);

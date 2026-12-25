@@ -10,8 +10,7 @@ function intEnv(name: string, fallback: number) {
 }
 
 export function loadLimitScopes(): Record<string, LimitScope> {
-  const localModel = process.env.LOCAL_LLM_MODEL || 'qwen2.5-0.5b-instruct-q4_k_m';
-  const groqModel = process.env.GROQ_MODEL || 'llama-3.1-8b-instant';
+  const localModel = process.env.LOCAL_LLM_MODEL || 'qwen2.5-1.5b-instruct-q4_k_m';
   const openaiModel = process.env.OPENAI_MODERATION_MODEL || 'omni-moderation-latest';
   const geminiModel = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
   return {
@@ -22,14 +21,6 @@ export function loadLimitScopes(): Record<string, LimitScope> {
       rpd: intEnv('LOCAL_LLM_RPD', 100_000),
       tpm: intEnv('LOCAL_LLM_TPM', 100_000),
       tpd: intEnv('LOCAL_LLM_TPD', 20_000_000)
-    },
-    groq: {
-      provider: 'groq',
-      model: groqModel,
-      rpm: intEnv('GROQ_RPM', 30),
-      rpd: intEnv('GROQ_RPD', 1000),
-      tpm: intEnv('GROQ_TPM', 6000),
-      tpd: intEnv('GROQ_TPD', 500_000)
     },
     openai: {
       provider: 'openai',

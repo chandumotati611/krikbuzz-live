@@ -165,16 +165,6 @@ function createOpenAiChatProvider(
   };
 }
 
-export function createGroqProvider(fetchImpl: typeof fetch = fetch): ProviderClient {
-  return createOpenAiChatProvider(
-    'groq',
-    () => process.env.GROQ_BASE_URL || 'https://api.groq.com/openai/v1',
-    () => process.env.GROQ_API_KEY,
-    () => process.env.GROQ_MODEL || 'llama-3.1-8b-instant',
-    fetchImpl
-  );
-}
-
 export function createLocalLlamaProvider(fetchImpl: typeof fetch = fetch): ProviderClient {
   return createOpenAiChatProvider(
     'local',

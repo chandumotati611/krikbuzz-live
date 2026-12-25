@@ -15,7 +15,6 @@ import { AiMetrics } from './ai/metrics.js';
 import { createModerationService, localAbuseCheck, normalizeForModeration } from './ai/moderation.js';
 import {
   createGeminiProvider,
-  createGroqProvider,
   createLocalLlamaProvider,
   createOpenAiModerationProvider
 } from './ai/providers.js';
@@ -30,7 +29,6 @@ export {
   createAiRouter,
   createCommentaryWorker,
   createGeminiProvider,
-  createGroqProvider,
   createLocalLlamaProvider,
   createMemoryBudget,
   createOpenAiModerationProvider,
@@ -85,7 +83,6 @@ export function createAiService(opts: AiServiceOptions = {}): AiService {
   const metrics = new AiMetrics();
   const providers = opts.providers ?? {
     local: createLocalLlamaProvider(),
-    groq: createGroqProvider(),
     openai: createOpenAiModerationProvider(),
     gemini: createGeminiProvider()
   };

@@ -13,8 +13,8 @@ function parseList(value: string | undefined, fallback: string[]) {
 export function defaultRoutes(): Record<AiTask, string[]> {
   return {
     // Keep commentary outside the Gemini budget by default.
-    commentary: parseList(process.env.COMMENTARY_PROVIDERS, ['local', 'groq']),
-    chat: parseList(process.env.MODERATION_PROVIDERS, ['openai', 'groq', 'gemini']),
+    commentary: parseList(process.env.COMMENTARY_PROVIDERS, ['local']),
+    chat: parseList(process.env.MODERATION_PROVIDERS, ['openai', 'gemini']),
     ask: parseList(process.env.ASK_PROVIDERS, ['gemini']),
     summary: parseList(process.env.SUMMARY_PROVIDERS, ['gemini'])
   };
