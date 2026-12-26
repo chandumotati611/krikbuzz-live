@@ -17,7 +17,9 @@ import {
   Sun,
   Moon,
   LogOut,
-  LogIn
+  LogIn,
+  Bell,
+  BellOff
 } from 'lucide-react'
 import './style.css'
 
@@ -25,15 +27,15 @@ const path = '/matches/demo/'
 // Ordered by Problem Statement priority: M2/M3 Live (+ Scorecard/Graphs) -> M4 Predict -> M5 Chat -> M6 Ask
 const tabs = ['Live', 'Predict', 'Chat', 'Ask', 'Scorecard', 'Graphs']
 
-async function api(url, data) {
+async function api(url, data, method) {
   const token = JSON.parse(sessionStorage.session || 'null')?.token
   const res = await fetch('/api' + url, {
     headers: {
       'Content-Type': 'application/json',
       ...(token ? { Authorization: 'Bearer ' + token } : {})
     },
-    method: data ? 'POST' : 'GET',
-    body: JSON.stringify(data)
+    method: method || (data ? 'POST' : 'GET'),
+    ...(data !== undefined ? { body: JSON.stringify(data) } : {})
   })
   if (!res.ok) {
     throw Error(
@@ -1124,6 +1126,97 @@ function ChatPanel({ chat, user, busy, error, onSend, onSignIn, isActive }) {
 
 const Speech = window.SpeechRecognition || window.webkitSpeechRecognition
 
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4)
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/')
+  const raw = atob(base64)
+  return Uint8Array.from([...raw].map(c => c.charCodeAt(0)))
+}
+
+function WicketAlertsButton() {
+  const supported =
+    typeof window !== 'undefined' &&
+    'serviceWorker' in navigator &&
+    'PushManager' in window &&
+    'Notification' in window
+  const [enabled, setEnabled] = useState(false)
+  const [publicKey, setPublicKey] = useState('')
+  const [subscribed, setSubscribed] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [hint, setHint] = useState('')
+
+  useEffect(() => {
+    if (!supported) return
+    let active = true
+    api('/push/public-key')
+      .then(async res => {
+        if (!active || !res.enabled || !res.publicKey) return
+        setEnabled(true)
+        setPublicKey(res.publicKey)
+        const reg = await navigator.serviceWorker.getRegistration('/sw.js')
+        const existing = await reg?.pushManager.getSubscription()
+        if (active) setSubscribed(Boolean(existing))
+      })
+      .catch(() => {})
+    return () => { active = false }
+  }, [supported])
+
+  if (!supported || !enabled) return null
+
+  async function toggle() {
+    setBusy(true)
+    setHint('')
+    try {
+      const reg = (await navigator.serviceWorker.getRegistration('/sw.js')) || (await navigator.serviceWorker.register('/sw.js'))
+      await navigator.serviceWorker.ready
+      if (subscribed) {
+        const sub = await reg.pushManager.getSubscription()
+        if (sub) {
+          await api(path + 'push/subscribe', { endpoint: sub.endpoint }, 'DELETE').catch(() => {})
+          await sub.unsubscribe()
+        }
+        setSubscribed(false)
+        setHint('Wicket alerts off')
+      } else {
+        const perm = await Notification.requestPermission()
+        if (perm !== 'granted') {
+          setHint('Notifications blocked in browser settings')
+          return
+        }
+        const sub =
+          (await reg.pushManager.getSubscription()) ||
+          (await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(publicKey)
+          }))
+        await api(path + 'push/subscribe', sub.toJSON(), 'POST')
+        setSubscribed(true)
+        setHint('Wicket alerts on')
+      }
+    } catch {
+      setHint('Could not update wicket alerts')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      className={'icon-toggle alert-toggle' + (subscribed ? ' is-subscribed' : '')}
+      disabled={busy}
+      onClick={toggle}
+      aria-pressed={subscribed}
+      aria-label={hint || (subscribed ? 'Disable wicket push notifications' : 'Enable wicket push notifications')}
+      title={hint || (subscribed ? 'Wicket alerts on — click to mute' : 'Enable wicket push alerts')}
+    >
+      {subscribed ? <Bell size={16} /> : <BellOff size={16} />}
+    </Button>
+  )
+}
+
 function App() {
   const { theme, toggle: toggleTheme } = useTheme()
   const { match: m, balls: history, online, chat, board } = useFeed()
@@ -1308,6 +1401,7 @@ function App() {
           </b>
           <small className={online ? 'on' : ''}>● {online ? 'LIVE' : 'CONNECTING'}</small>
           <div className="header-actions">
+            <WicketAlertsButton />
             <Button
               type="button"
               variant="ghost"

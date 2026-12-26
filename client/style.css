@@ -2389,6 +2389,12 @@ form button[data-slot='button'] {
   animation: comm-fade-in 0.25s ease-out;
 }
 
+.icon-toggle.alert-toggle.is-subscribed {
+  color: var(--blue);
+  border-color: color-mix(in srgb, var(--blue) 45%, transparent);
+  background: color-mix(in srgb, var(--blue) 12%, transparent);
+}
+
 @keyframes comm-fade-in {
   from { opacity: 0.65; }
   to { opacity: 1; }

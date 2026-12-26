@@ -69,3 +69,12 @@ CREATE TABLE IF NOT EXISTS commentary_jobs (
   FOREIGN KEY (match_id, seq) REFERENCES balls(match_id, seq) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS commentary_jobs_ready ON commentary_jobs(status, available_at, seq);
+
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  endpoint text PRIMARY KEY,
+  match_id text NOT NULL REFERENCES matches,
+  p256dh text NOT NULL,
+  auth text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS push_subscriptions_match ON push_subscriptions(match_id);

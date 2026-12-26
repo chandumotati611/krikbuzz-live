@@ -5,6 +5,13 @@ import type { Store } from './db.js';
 import type { Ball } from './live.js';
 import { aiServiceFromModel, createAiService, type AiService, type Model } from './ai.js';
 import { leaderboard, predict, prediction } from './predictions.js';
+import {
+  pushConfig,
+  removePushSubscription,
+  savePushSubscription,
+  sendWicketPush,
+  subscriptionSchema
+} from './push.js';
 
 export type Event =
   | Ball
@@ -39,6 +46,10 @@ export function features(
     }, 10000).unref();
     return false;
   }
+
+  app.get('/api/push/public-key', (_req, res) => {
+    res.json(pushConfig());
+  });
 
   app.use(path, async (req, res, next) => {
     const { rows } = await db.execute(sql`SELECT id FROM matches WHERE id=${req.params.id}`);
@@ -89,6 +100,23 @@ export function features(
     res.status(201).json(event);
   });
 
+  app.post(path + '/push/subscribe', async (req, res) => {
+    if (!pushConfig().enabled) return res.status(503).json({ error: 'Push notifications unavailable' });
+    const input = subscriptionSchema.safeParse(req.body);
+    if (!input.success) return res.status(400).json({ error: 'Invalid push subscription' });
+    if (await limited('push:' + req.ip, 10)) return res.sendStatus(429);
+    await savePushSubscription(db, String(req.params.id), input.data);
+    res.status(201).json({ subscribed: true });
+  });
+
+  app.delete(path + '/push/subscribe', async (req, res) => {
+    const endpoint = z.string().url().max(1000).safeParse(req.body?.endpoint);
+    if (!endpoint.success) return res.sendStatus(400);
+    if (await limited('push:' + req.ip, 10)) return res.sendStatus(429);
+    await removePushSubscription(db, String(req.params.id), endpoint.data);
+    res.json({ subscribed: false });
+  });
+
   app.post(path + '/ask', async (req, res) => {
     const input = z.string().trim().min(1).max(300).safeParse(req.body?.question);
     if (!input.success) return res.sendStatus(400);
@@ -103,6 +131,9 @@ export function features(
       void leaderboard(db, matchId, Number(ball.loop))
         .then(rows => publish({ type: 'leaderboard', matchId, loop: ball.loop, leaderboard: rows }))
         .catch(console.error);
+    }
+    if (ball.isWicket) {
+      void sendWicketPush(db, ball).catch(() => {});
     }
     if (ball.ended) {
       void ai

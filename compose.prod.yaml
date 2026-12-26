@@ -34,6 +34,9 @@ x-api: &api
     LOCAL_LLM_URL: ${LOCAL_LLM_URL:-}
     LOCAL_LLM_MODEL: ${LOCAL_LLM_MODEL:-qwen2.5-1.5b-instruct-q4_k_m}
     LOCAL_LLM_API_KEY: ${LOCAL_LLM_API_KEY:-}
+    VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+    VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+    VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:noreply@example.org}
   healthcheck:
     test: ["CMD","node","-e","fetch('http://127.0.0.1:4000/api/health').then(r=>process.exit(r.ok?0:1))"]
     interval: 10s

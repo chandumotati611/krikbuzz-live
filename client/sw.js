@@ -30,3 +30,33 @@ self.addEventListener('fetch', event => {
   }
   event.respondWith(caches.open(cacheName).then(async cache => (await cache.match(path)) || fetch(event.request)))
 })
+
+self.addEventListener('push', event => {
+  let data = { title: 'WICKET!', body: 'A wicket just fell in the live match.', tag: 'wicket', url: '/' }
+  try {
+    if (event.data) data = { ...data, ...event.data.json() }
+  } catch { /* Use default alert text. */ }
+  event.waitUntil(
+    self.registration.showNotification(data.title, {
+      body: data.body,
+      icon: '/icon.svg',
+      badge: '/icon.svg',
+      tag: data.tag,
+      renotify: true,
+      data: { url: data.url || '/' }
+    })
+  )
+})
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close()
+  const targetUrl = event.notification.data?.url || '/'
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
+      for (const client of list) {
+        if ('focus' in client) return client.focus()
+      }
+      return self.clients.openWindow(targetUrl)
+    })
+  )
+})
