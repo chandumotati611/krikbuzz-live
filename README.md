@@ -1,94 +1,129 @@
 # Krikbuzz Live
 
-Day 1 includes the Express API, Postgres schema, demo match seed and bearer authentication.
+A real-time, mobile-first cricket match centre with live ball-by-ball updates, ordered reconnect replay, over predictions, moderated fan chat, grounded AI Q&A, AI commentary, innings summaries, offline scorecard support, voice input, and Web Push wicket alerts.
 
-## Local setup
+**Live deployment:** `https://34.100.216.46.sslip.io`
 
-Use Node 24+ and Docker Compose. Run these commands once from the project root.
+---
+
+## Features & Problem Statement Coverage
+
+### Core Requirements
+- **M1 — Auth & roles:** Sign up and log in with email/password (`scrypt` salted hashes, 24 h HS256 JWT bearer tokens). Server-enforced `fan` and `admin` roles (`POST /api/matches/:id/simulate` is admin-only; signup ignores client-supplied role).
+- **M2 — Live feed & data model:** Always-live looping `demo` match (India vs Australia, ~2.9 s per delivery). Every ball is persisted with an increasing per-match integer `seq`, plus accurate `runs`, `wickets`, `overs` (legal deliveries only — wides/no-balls excluded), and `runRate`.
+- **M3 — Realtime & reconnect replay:** WebSocket hub at `/ws?matchId=<id>&since=<seq>` fans out every delivery to all connected clients in under 1 s. Reconnecting clients send their last contiguous `seq` and receive every missed ball in strict ascending order before live deliveries resume.
+- **M4 — Predictions & leaderboard:** Before an over starts, authenticated fans predict the runs bucket (`0-5`, `6-10`, `11+`). Locked once the over begins (including first wide/no-ball), strictly one prediction per fan per over (`409` on duplicate/closed over), scored atomically at over end (`10` exact, `3` adjacent, `0` otherwise), with live leaderboard updates.
+- **M5 — Fan chat:** Realtime per-match chat with rolling rate limit (`5` messages per `10` seconds per user, HTTP `429`) and moderation (local normalization/abuse filter + OpenAI `omni-moderation-latest` with Gemini fallback; blocks abuse with HTTP `422` and fails closed with HTTP `503` when moderation is unavailable).
+- **M6 — Grounded AI:**
+  - **Commentary:** One line per ball generated asynchronously from ball data only without blocking the live feed (local `Qwen2.5-1.5B-Instruct` via `llama.cpp`, `10 s` deadline, strict grounding validator, deterministic `template-v1` fallback). The UI immediately shows the outcome lead (`1 run`, `Four`, `Six`, `Wicket`, `Dot ball`, etc.) with inline waving dots, then appends commentary smoothly once ready.
+  - **Ask the match:** Answers grounded questions about the current match loop (both the active innings and completed 1st innings while in innings 2) from stored Postgres data, never inventing numbers, and refusing unsupported/out-of-scope/prompt-injection queries.
+- **M7 — Product quality:** Responsive mobile-first UI (React + shadcn/ui + Tailwind), light/dark themes, swipeable tabs (`Live`, `Predict`, `Chat`, `Ask`, `Scorecard`, `Graphs`), live crease card, commentary filters, dual-innings scorecard, loading/empty/error states, keyboard navigation, and screen-reader support.
+
+### Good to Have
+- **G1 — Horizontal WebSocket scale:** Two stateless gateway containers (`primary` + `replica`) connected via Redis pub/sub with shared Redis rate limits and AI quota tracking.
+- **G2 — AI innings summary:** Generates 3 grounded prose highlights at innings end via Gemini (`template-v1` fallback if unavailable or rejected by the grounding validator).
+
+### Bonus
+- **Web Push notifications for wickets:** True Web Push (`web-push` + VAPID) with service worker `push`/`notificationclick` handlers and a header bell toggle; sends alerts on every wicket even when the browser tab is closed (requires HTTPS or `localhost`).
+- **Offline PWA scorecard:** Service worker caches the app shell, icons, and fonts; `localStorage` retains the latest demo score and up to 340 deliveries for offline viewing and sequence-based recovery.
+- **Voice "Ask the match":** Microphone dictation via `SpeechRecognition` / `webkitSpeechRecognition` in supported browsers (e.g., Chrome/Edge on Android and desktop over HTTPS or `localhost`).
+
+---
+
+## API & WebSocket Contract
+
+| Method / Protocol | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/api/health` | Returns `{ "status": "ok" }` |
+| `POST` | `/api/auth/signup` | `{ email, password, name }` → `201 { token, user }` |
+| `POST` | `/api/auth/login` | `{ email, password }` → `200 { token, user }` |
+| `GET` | `/api/matches` | Lists matches with current `seq`, `loop`, `innings`, `score`, `striker`, `partner`, `recap` |
+| `GET` | `/api/matches/:id/balls?since=<seq>` | Returns `{ balls: [...] }` strictly after `seq` in ascending order |
+| `WS` | `/ws?matchId=<id>&since=<seq>` | Replays missed balls in order, then streams `ball`, `commentary`, `chat`, `leaderboard`, `summary` |
+| `POST` | `/api/matches/:id/predictions` | Auth required. `{ innings, over, bucket }` (`0-5`, `6-10`, `11+`) |
+| `GET` | `/api/matches/:id/leaderboard` | Current-loop ranked leaderboard |
+| `GET` | `/api/matches/:id/chat` | Last 50 chat messages |
+| `POST` | `/api/matches/:id/chat` | Auth required. `{ text }` (`201`, `422` blocked, `429` rate limited, `503` unavailable) |
+| `POST` | `/api/matches/:id/ask` | `{ question }` → `{ "answer": "..." }` |
+| `POST` | `/api/matches/:id/simulate` | Admin bearer token only (`403` for fans) |
+| `GET` | `/api/push/public-key` | Returns `{ enabled, publicKey }` for Web Push |
+| `POST` | `/api/matches/:id/push/subscribe` | Registers an HTTPS push subscription |
+| `DELETE` | `/api/matches/:id/push/subscribe` | Removes a push subscription by `{ endpoint }` |
+
+---
+
+## Tech Stack
+
+- **Client:** React 19, Vite 7, Tailwind CSS 4, shadcn/ui (Radix primitives), Service Worker PWA
+- **Server:** Node.js 24+, Express 5, TypeScript, WebSocket (`ws`), Drizzle ORM, Zod, `jsonwebtoken`, `web-push`
+- **Data & Realtime:** PostgreSQL 16 (PGlite for embedded tests/local demo), Redis 7 (pub/sub, shared rate limits, atomic AI quota tracking)
+- **AI:** Local `llama.cpp` (`Qwen2.5-1.5B-Instruct` `Q4_K_M`, pinned commit/SHA-256 outside Git) for commentary, OpenAI `omni-moderation-latest` + Gemini fallback for chat moderation, Gemini (`gemini-3.5-flash-lite`) for Ask intent classification and innings summaries
+- **Deployment:** Docker Compose, Caddy (HTTPS/WSS reverse proxy), GitHub Actions deploy to GCP VM
+
+---
+
+## Local Setup
+
+### Quick demo (no Docker required)
+Uses embedded PGlite (`.demo-db`) and serves the built client + API on `http://localhost:4000`:
 
 ```sh
 npm ci
+npm run demo
+```
+
+To enable configured providers from `.env` (Gemini, OpenAI Moderation, local `llama-server`, VAPID push keys):
+
+```sh
+DEMO_AI=live npm run demo
+```
+
+### Full Postgres mode
+```sh
+npm ci
 cp .env.example .env
-sed -i "s/^JWT_SECRET=$/JWT_SECRET=$(openssl rand -hex 32)/" .env
+# Set JWT_SECRET (32+ chars), provider keys, and optional VAPID keys in .env
 docker compose up -d db
+npm run build
 npm run dev
 ```
 
-Wait for Postgres to accept connections before starting the API. Startup applies the initial schema and seeds demo. For hosted Postgres set DATABASE_URL to the provider connection string. Supply a unique JWT_SECRET per environment.
+Generate VAPID keys once if testing Web Push locally:
 
-Check GET /api/health on port 4000. POST /api/auth/signup with email, name and password (8–128 characters). POST /api/auth/login with email and password. Both return user and token. Use Authorization: Bearer TOKEN.
+```sh
+npx web-push generate-vapid-keys
+```
 
-For local testing register fan@example.org with your own password. Optional ADMIN_EMAIL and ADMIN_PASSWORD seed a new admin on startup. Changing these values does not rotate an existing password or promote a fan.
+Set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT=mailto:you@example.com` in `.env` (never commit `.env` or private keys). Note that Push notifications and microphone voice input require `localhost` or HTTPS.
 
-Run npm test for the isolated embedded Postgres test and npm run build for TypeScript compilation. The Dockerfile runs the compiled API against an external Postgres database.
+---
 
-## AI usage log
+## Environment Configuration
 
-Day 1 — Codex scaffolded the API, schema, auth and integration test. No runtime model calls yet.
+See [.env.example](.env.example) for all variables. Default routing:
 
-## Live match
+```dotenv
+COMMENTARY_PROVIDERS=local
+MODERATION_PROVIDERS=openai,gemini
+ASK_PROVIDERS=gemini
+SUMMARY_PROVIDERS=gemini
+COMMENTARY_DEADLINE_MS=10000
+AI_REQUIRE_VIEWER=false
+```
 
-The demo advances every 2.5 seconds. GET /api/matches returns a matches array with the current innings, score and seq. Connect to /ws?matchId=demo&since=SEQ using the snapshot sequence. Reconnect from the last contiguous sequence. GET /api/matches/demo/balls?since=SEQ returns all later balls. POST /api/matches/demo/simulate advances one delivery with an admin bearer token.
+In production, set `AI_REQUIRE_VIEWER=true` to pause background commentary and innings summaries when no viewer is connected. Model weights stay outside Git and release archives (loaded into the `models` Docker volume when using `--profile local-llm`).
 
-Run `npm run test:ws-load` locally or set BASE_URL to the deployment origin. The test uses 50 fans, disconnects 10 for two deliveries and checks ordered replay and REST history. Remote latency measurement requires synchronized clocks.
+---
 
-Day 2 — Codex implemented simulated deliveries, scoring, HTTP and WebSocket replay and load testing. Players are numbered by team. Simulated wickets are bowled and extras award one extra run.
+## Verification & Scripts
 
-## Predictions, chat and Ask
+| Command | Purpose |
+| :--- | :--- |
+| `npm run build` | TypeScript compilation + Vite production bundle (`dist/web` + `sw.js`) |
+| `npm test` | Unit and integration tests (auth/RBAC, extras, predictions, moderation, Ask, summaries, durable commentary worker, Web Push) |
+| `npm run test:ws-load` | 50-client WebSocket fan-out + 10-client ordered reconnect replay test (supports `BASE_URL=...`) |
+| `npm run test:offline` | Headless Chromium offline scorecard reload and recovery test |
+| `node scripts/bench-ai.mjs` | Live ball latency vs. AI commentary latency & coverage (supports `BASE_URL=...`) |
+| `npm run watch:web` | Rebuilds `dist/web` continuously on client edits |
 
-Under `/api/matches/demo` the authenticated POST routes are:
-
-- `/predictions` accepts `{"innings":1,"over":2,"bucket":"6-10"}` for the next unstarted over. Overs start at 1. Duplicates and closed overs return 409. GET `/leaderboard` returns current-loop rankings.
-- `/chat` accepts `{"text":"Great ball!"}`. Five attempts per user per rolling ten seconds, including blocked messages. Abuse returns 422. GET `/chat` returns the last 50 messages.
-
-Public POST `/ask` accepts `{"question":"Who is the top scorer?"}`. Answers cover the current innings only. Try score, run rate, leading wicket taker, sixes, last over, runs needed and required rate. WebSocket event types include chat, leaderboard and commentary. Merge commentary by seq without advancing the ball cursor.
-
-Day 3 AI usage — Codex implemented and tested the integration with local doubles. Set GEMINI_API_KEY in .env for live model calls. Without it, chat uses a limited local filter, commentary uses delivery templates and Ask supports recognized phrases. With a configured key, unavailable moderation returns 503. Commentary uses a process-local cache by outcome and a default cap of 150 requests per UTC day per process. Restarting clears both. Live provider access remains unverified.
-
-## Day 4 mobile walkthrough
-
-Use Node 24+ and run `npm ci` then `npm run demo`. Open http://localhost:4000. This builds the UI and runs PGlite in .demo-db without Docker. Accounts persist, but sign in again after restarting. Demo mode uses local commentary, question rules and basic chat filtering. To exercise Gemini instead, set GEMINI_API_KEY in .env and start with `DEMO_AI=live npm run demo`. For normal Postgres mode build before starting the API.
-
-1. In Chrome DevTools toggle the device toolbar and choose 375 × 700. Check the score and over dots every 2.5 seconds. Wides and no-balls do not advance the legal count.
-2. Click Sign in, create an account, then test signing out and back in.
-3. Pick a bucket under Predict. It locks immediately. Wait for the predicted over to finish and check the leaderboard.
-4. Open Chat in another window. Send a message and check both windows. Try “idiot” for a block. After a 10-second pause submit six messages within 10 seconds to trigger the limit.
-5. In Ask, select a question and press Send. Try tomorrow's weather for a refusal. In supported browsers allow microphone access, dictate a question, then send.
-6. Switch DevTools Network to Offline for ten seconds, then restore it. Compare the recovered feed with a second window. After the first live delivery, reload while offline and open Scorecard. The saved innings should appear with the reconnecting label.
-
-Day 4 AI usage — Codex built the React client and exercised the main flow in mobile Chromium.
-
-## Offline scorecard
-
-Use localhost or HTTPS. After a successful online load, the service worker caches the app shell and bundled fonts. The most recent public demo score and up to 340 deliveries are saved locally. Chat, account data and API responses are excluded from the service worker cache. A fresh connection resumes from the saved sequence within the same loop. A new loop loads recent history.
-
-Run `npm run build`, `npx playwright install chromium` and `npm run test:offline` for the mobile Chromium reload and recovery check. Run `npm test` and `npm run test:ws-load` separately.
-
-Day 5 AI usage — Codex added offline recovery and isolated Gemini cooldowns by task. A synthetic friendly message passed through the live Gemini moderation adapter. The demo uses offline rules unless DEMO_AI=live.
-
-## Production
-
-Run `sh scripts/package-release.sh` to build and package the current working tree without Git history or local environment files. Follow [DEPLOY.md](DEPLOY.md). Use `TEST_REDIS_URL=redis://127.0.0.1:6379 npm run test:ws-load` with an isolated test Redis to split 50 clients across two local gateways.
-
-Day 5 continued — Codex prepared Caddy and Compose, shared Redis events and rate limits, and added three grounded highlights for the latest completed innings. Wicket push notifications are not implemented.
-
-## Modular AI routing and durable commentary
-
-`server/ai/` splits provider clients (`gemini`, `openai` moderation, local `llama.cpp`), atomic Redis/memory RPM/RPD/TPM/TPD budgets with token reconciliation, sequential bounded routing, durable Postgres `commentary_jobs` worker (`FOR UPDATE SKIP LOCKED`, stale-lock recovery, queue bounds, deadline expiry), English/Hindi/Hinglish moderation with fail-closed `503`, scoped `Ask`, and summary provenance.
-
-Default routing keeps commentary outside Gemini's budget (`COMMENTARY_PROVIDERS=local`, `MODERATION_PROVIDERS=openai,gemini`, `ASK_PROVIDERS=gemini`, `SUMMARY_PROVIDERS=gemini`). See `.env.example` for all limit and routing variables. Run `DELIVERIES=100 node --import tsx scripts/bench-ai.mjs` (or set `BASE_URL` for a deployed origin) to measure live ball latency separately from gateway and commentary timing.
-
-Optional `local-llm` Compose profile (`compose.prod.yaml`) defines a `llama.cpp` server backed by the persistent `models` volume (weights stay outside Git and release tarballs). It is not enabled by default and has not yet been benchmarked on the GCP VM.
-
-Local laptop head-to-head benchmark (`llama.cpp` `b13710`, all `Q4_K_M` SHA-256 verified, 11 cricket outcomes, KV prefix cache warm):
-
-| Model | Size | `-t 2` RSS | `-t 1` p50 / p95 | `-t 2` p50 / p95 | Validator Pass | Notes |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `Qwen2.5-0.5B-Instruct` | 469 MB | ~581 MB (`-t 1`) | `2163 / 2584 ms` | `1231 / 1370 ms` (few-shot) | `9/11` (`-t 1`) | Wrong actor/over, echoed tags |
-| `gemma-3-1b-it` | 769 MB | 949 MB | `6588 / 7376 ms` | `3671 / 3962 ms` | `2/11` | Hallucinated teams (`Gujarat Titans`, `England`) & wickets |
-| `LFM2.5-1.2B-Instruct` | 697 MB | 1235 MB | `4987 / 5214 ms` | `2637 / 2808 ms` | `5–6/11` | Swapped batter/bowler, wicket on dot/wide |
-| `Llama-3.2-1B-Instruct` | 770 MB | 1333 MB | `3557 / 4457 ms` | `1952 / 2356 ms` | `7–8/11` | Dismissed on dot, `"six sixers"`, missed bye |
-| `Qwen3-1.7B` (no-think) | 1056 MB | 1834 MB | `4668 / 6493 ms` | `2584 / 3485 ms` | `10/11` | Accurate actors, slower than 2.5 s, added `"caught"` on bowled |
-| **`Qwen2.5-1.5B-Instruct`** | **1066 MB** | **1752 MB** | `3411 / 4752 ms` | **`1812 / 2195 ms`** *(final E2E)* | **`9–10/11`** | **Selected offline winner** — clean cricket English, honest template fallback on `single`/`bye` |
-
-Winner pinned source: `Qwen/Qwen2.5-1.5B-Instruct-GGUF` commit `91cad51170dc346986eccefdc2dd33a9da36ead9`, `qwen2.5-1.5b-instruct-q4_k_m.gguf`, SHA-256 `6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e`. Tuned flags (`-t 2 -np 1 -c 256 -b 128 -ub 128`) keep all 11 outcomes under `2.5 s` locally at `~1.75 GB` RSS / `~140–180%` CPU — tight on a 4 GB / 2-vCPU GCP `e2-medium`, so run a live VM test before keeping `local-llm` enabled in production (otherwise route `COMMENTARY_PROVIDERS=gemini` within quota or stay on `template-v1` fallback).
+For production deployment and operations, see [DEPLOY.md](DEPLOY.md). For system design details, see [ARCHITECTURE.md](ARCHITECTURE.md).
