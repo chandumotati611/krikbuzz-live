@@ -154,6 +154,13 @@ export function validateCommentaryLine(text: string, ball: Ball): boolean {
   }
 
   const score = (ball.score ?? {}) as { runs?: number; wickets?: number; overs?: string };
+  if (
+    /\b(ending innings|ends the innings|final ball of the innings)\b/i.test(clean) &&
+    Number(score.wickets ?? 0) < 10 &&
+    Number(ball.over) < 20
+  ) {
+    return false;
+  }
   const allowedNumbers = new Set<string>([
     String(ball.runsBatter),
     String(ball.runsExtra),
@@ -330,7 +337,7 @@ export type CommentaryWorkerOptions = {
  * - Expires old/excess backlog instead of doing catch-up inference storms
  */
 export function createCommentaryWorker(opts: CommentaryWorkerOptions) {
-  const deadlineMs = opts.deadlineMs ?? Number(process.env.COMMENTARY_DEADLINE_MS || 6000);
+  const deadlineMs = opts.deadlineMs ?? Number(process.env.COMMENTARY_DEADLINE_MS || 10000);
   const maxQueue = opts.maxQueue ?? Number(process.env.COMMENTARY_MAX_QUEUE || 20);
   const pollMs = opts.pollMs ?? 400;
   const staleLockMs = opts.staleLockMs ?? 30_000;
@@ -398,7 +405,7 @@ export function createCommentaryWorker(opts: CommentaryWorkerOptions) {
       RETURNING match_id, seq
     `);
     for (const row of expired) {
-      await opts.db.execute(sql`
+      const { rows: updated } = await opts.db.execute(sql`
         UPDATE balls
         SET commentary_source=coalesce(commentary_source, 'template'),
             commentary_provider=coalesce(commentary_provider, 'fallback'),
@@ -406,7 +413,26 @@ export function createCommentaryWorker(opts: CommentaryWorkerOptions) {
             commentary_status='expired'
         WHERE match_id=${row.match_id} AND seq=${row.seq}
           AND commentary_status IS DISTINCT FROM 'done'
+        RETURNING *
       `);
+      if (updated[0]) {
+        const b = rowToBall(updated[0]);
+        const line = templateCommentary(b);
+        await opts.db.execute(sql`
+          UPDATE balls SET commentary=${line}
+          WHERE match_id=${b.matchId} AND seq=${b.seq} AND commentary_status='expired'
+        `);
+        opts.publish({
+          matchId: String(b.matchId),
+          seq: Number(b.seq),
+          commentary: line,
+          commentarySource: 'template',
+          commentaryProvider: 'fallback',
+          commentaryModel: 'template-v1',
+          commentaryStatus: 'expired',
+          commentaryGeneratedAt: new Date().toISOString()
+        });
+      }
     }
 
     // Bound pending backlog: expire oldest excess jobs so only newest deliveries stay queued.
@@ -422,7 +448,7 @@ export function createCommentaryWorker(opts: CommentaryWorkerOptions) {
       RETURNING j.match_id, j.seq
     `);
     for (const row of overflow) {
-      await opts.db.execute(sql`
+      const { rows: updated } = await opts.db.execute(sql`
         UPDATE balls
         SET commentary_source=coalesce(commentary_source, 'template'),
             commentary_provider=coalesce(commentary_provider, 'fallback'),
@@ -430,7 +456,26 @@ export function createCommentaryWorker(opts: CommentaryWorkerOptions) {
             commentary_status='expired'
         WHERE match_id=${row.match_id} AND seq=${row.seq}
           AND commentary_status IS DISTINCT FROM 'done'
+        RETURNING *
       `);
+      if (updated[0]) {
+        const b = rowToBall(updated[0]);
+        const line = templateCommentary(b);
+        await opts.db.execute(sql`
+          UPDATE balls SET commentary=${line}
+          WHERE match_id=${b.matchId} AND seq=${b.seq} AND commentary_status='expired'
+        `);
+        opts.publish({
+          matchId: String(b.matchId),
+          seq: Number(b.seq),
+          commentary: line,
+          commentarySource: 'template',
+          commentaryProvider: 'fallback',
+          commentaryModel: 'template-v1',
+          commentaryStatus: 'expired',
+          commentaryGeneratedAt: new Date().toISOString()
+        });
+      }
     }
 
     const { rows: countRows } = await opts.db.execute(sql`

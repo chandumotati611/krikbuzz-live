@@ -2336,24 +2336,38 @@ form button[data-slot='button'] {
   }
 }
 
-/* Real-time commentary waving dots & zero-jump typewriter reveal */
+/* Real-time commentary lead + inline waving dots & zero-jump typewriter reveal */
+.comm-lead {
+  font-weight: 700;
+  color: var(--text-strong);
+}
+
+.comm-sep {
+  color: var(--muted);
+}
+
 .commentary-generating {
-  display: flex;
+  display: inline-flex;
   align-items: center;
+  gap: 8px;
   min-height: 1.4em;
 }
 
 .typing-wave {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 4px 2px;
+  gap: 4px;
+  padding: 2px 0;
+}
+
+.typing-wave-inline {
+  transform: translateY(1px);
 }
 
 .typing-wave span {
   display: block;
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   min-width: 0;
   padding: 0;
   border: 0;
@@ -2369,6 +2383,15 @@ form button[data-slot='button'] {
 
 .typing-wave span:nth-child(3) {
   animation-delay: 0.32s;
+}
+
+.comm-append-fade {
+  animation: comm-fade-in 0.25s ease-out;
+}
+
+@keyframes comm-fade-in {
+  from { opacity: 0.65; }
+  to { opacity: 1; }
 }
 
 .tw-word {

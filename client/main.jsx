@@ -254,50 +254,97 @@ function prefersReducedMotion() {
   return typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 }
 
+function ballOutcomeLead(ball) {
+  if (ball.isWicket) return 'Wicket'
+  if (ball.extraType === 'wide') return 'Wide'
+  if (ball.extraType === 'noball') return 'No ball'
+  if (ball.extraType === 'legbye') return 'Leg bye'
+  if (ball.extraType === 'bye') return 'Bye'
+  const bat = Number(ball.runsBatter) || 0
+  if (bat === 0) return 'Dot ball'
+  if (bat === 1) return '1 run'
+  if (bat === 4) return 'Four'
+  if (bat === 6) return 'Six'
+  return `${bat} runs`
+}
+
+function commentaryTail(lead, rawText) {
+  const clean = String(rawText || '').trim()
+  if (!clean) return ''
+  // Hide bare server placeholder strings ("1 run.", "Dot ball.", "Bowled!", "wide — 1 total runs.").
+  if (/^(dot ball\.?|bowled!?|\d+\s+runs?\.?|(wide|noball|no[- ]?ball|bye|legbye|leg[- ]?bye)\s+—\s+\d+\s+total\s+runs?\.?)$/i.test(clean)) {
+    return ''
+  }
+  const stripped = clean
+    .replace(/^(dot ball|no\s+run|four(?: runs)?|six(?: runs)?|maximum|boundary|wicket|wide(?: ball)?|no[- ]?ball|leg[- ]?bye|bye|single|one run|\d+\s+runs?)\s*[!.,—:-]\s*/i, '')
+    .trim()
+  if (stripped.length >= 10 && stripped !== clean) {
+    return stripped.charAt(0).toUpperCase() + stripped.slice(1)
+  }
+  if (lead.toLowerCase() === 'wide' && /^wide\s+ball\s+/i.test(clean)) {
+    const rest = clean.replace(/^wide\s+ball\s+/i, '').trim()
+    return rest ? rest.charAt(0).toUpperCase() + rest.slice(1) : clean
+  }
+  if (lead.toLowerCase() === 'no ball' && /^no[- ]?ball\s+/i.test(clean)) {
+    const rest = clean.replace(/^no[- ]?ball\s+/i, '').trim()
+    return rest ? rest.charAt(0).toUpperCase() + rest.slice(1) : clean
+  }
+  return clean
+}
+
 function CommentaryText({ ball, isLatest }) {
   const [timedOut, setTimedOut] = useState(false)
-  const text = ball.commentary || ''
+  const lead = ballOutcomeLead(ball)
+  const rawText = ball.commentary || ''
+  const tail = commentaryTail(lead, rawText)
   const waitingForAi =
     ball.commentaryStatus === 'pending' &&
     !ball._liveTyped &&
-    isLatest &&
+    (ball._awaitingCommentary || isLatest) &&
     !timedOut
 
   const shouldAnimate =
     isLatest &&
     Boolean(ball._liveTyped) &&
-    Boolean(text) &&
+    Boolean(tail) &&
     !typedCommentarySeqs.has(ball.seq) &&
     !prefersReducedMotion()
 
-  const [typedLen, setTypedLen] = useState(() => (shouldAnimate ? 0 : text.length))
+  const shouldFadeAppend =
+    !isLatest &&
+    Boolean(ball._liveTyped) &&
+    Boolean(tail) &&
+    !typedCommentarySeqs.has(ball.seq) &&
+    !prefersReducedMotion()
+
+  const [typedLen, setTypedLen] = useState(() => (shouldAnimate ? 0 : tail.length))
   const activeKeyRef = useRef('')
 
   useEffect(() => {
     if (!waitingForAi) return
-    const id = setTimeout(() => setTimedOut(true), 6500)
+    const id = setTimeout(() => setTimedOut(true), 11500)
     return () => clearTimeout(id)
   }, [waitingForAi, ball.seq])
 
   useEffect(() => {
     if (waitingForAi) return
     if (!shouldAnimate) {
-      setTypedLen(text.length)
+      setTypedLen(tail.length)
       if (ball._liveTyped) markTypedSeq(ball.seq)
       return
     }
-    const key = ball.seq + ':' + text
+    const key = ball.seq + ':' + tail
     if (activeKeyRef.current === key) return
     activeKeyRef.current = key
-    const durationMs = Math.max(220, Math.min(400, text.length * 7))
+    const durationMs = Math.max(220, Math.min(400, tail.length * 7))
     const startedAt = performance.now()
     let raf = 0
     setTypedLen(0)
     const tick = now => {
       const progress = Math.min(1, (now - startedAt) / durationMs)
-      const next = Math.ceil(progress * text.length)
+      const next = Math.ceil(progress * tail.length)
       if (progress >= 1) {
-        setTypedLen(text.length)
+        setTypedLen(tail.length)
         markTypedSeq(ball.seq)
         return
       }
@@ -306,12 +353,13 @@ function CommentaryText({ ball, isLatest }) {
     }
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
-  }, [waitingForAi, shouldAnimate, ball.seq, ball._liveTyped, text])
+  }, [waitingForAi, shouldAnimate, ball.seq, ball._liveTyped, tail])
 
   if (waitingForAi) {
     return (
-      <p className="commentary-generating" aria-label="Loading commentary">
-        <span className="typing-wave" aria-hidden="true">
+      <p className="commentary-generating" aria-label={`${lead}. Waiting for commentary`}>
+        <span className="comm-lead">{lead}</span>
+        <span className="typing-wave typing-wave-inline" aria-hidden="true">
           <span />
           <span />
           <span />
@@ -320,14 +368,30 @@ function CommentaryText({ ball, isLatest }) {
     )
   }
 
-  const key = ball.seq + ':' + text
-  const isTyping = shouldAnimate && (activeKeyRef.current !== key || typedLen < text.length)
-  if (!isTyping) return <p>{text}</p>
+  if (!tail) {
+    return (
+      <p>
+        <span className="comm-lead">{lead}</span>
+      </p>
+    )
+  }
+
+  const key = ball.seq + ':' + tail
+  const isTyping = shouldAnimate && (activeKeyRef.current !== key || typedLen < tail.length)
+  if (!isTyping) {
+    return (
+      <p className={shouldFadeAppend ? 'comm-append-fade' : undefined}>
+        <span className="comm-lead">{lead}</span>
+        <span className="comm-sep"> — </span>
+        {tail}
+      </p>
+    )
+  }
   const shownLen = activeKeyRef.current !== key ? 0 : typedLen
 
   // Pre-reserve every word's final line position with invisible remaining chars
   // so words never start on line 1 and jump to line 2 while typing.
-  const tokens = text.split(/(\s+)/)
+  const tokens = tail.split(/(\s+)/)
   let offset = 0
   const nodes = tokens.map((tok, i) => {
     const start = offset
@@ -353,8 +417,12 @@ function CommentaryText({ ball, isLatest }) {
 
   return (
     <p className="commentary-typing">
-      <span className="sr-only">{text}</span>
-      <span aria-hidden="true">{nodes}</span>
+      <span className="sr-only">{`${lead} — ${tail}`}</span>
+      <span aria-hidden="true">
+        <span className="comm-lead">{lead}</span>
+        <span className="comm-sep"> — </span>
+        {nodes}
+      </span>
     </p>
   )
 }

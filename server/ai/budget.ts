@@ -201,7 +201,9 @@ export function createRedisBudget(
           estimatedTokens: est,
           reason: (res?.[1] as ReserveResult['reason']) || 'rpd'
         };
-      } catch {
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'unknown';
+        console.warn(`[ai-budget] redis reserve error provider=${req.provider} task=${req.task} err=${msg}`);
         return { allowed: false, estimatedTokens: est, reason: 'error' };
       }
     },

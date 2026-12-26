@@ -109,6 +109,7 @@ test('commentary validator covers every legal outcome and rejects hallucinations
   assert.equal(validateCommentaryLine('Rohit Sharma drives over the rope, sending six! Pat Cummins drops it.', makeBall({ runsBatter: 6, batter: 'Rohit Sharma', bowler: 'Pat Cummins' })), false);
   assert.equal(validateCommentaryLine('Six! Rohit Sharma sends it over the rope off Pat Cummins!', makeBall({ runsBatter: 6, batter: 'Rohit Sharma', bowler: 'Pat Cummins' })), true);
   assert.equal(validateCommentaryLine('Four! Rohit Sharma finds the rope off Pat Cummins!', makeBall({ runsBatter: 4, batter: 'Rohit Sharma', bowler: 'Pat Cummins' })), true);
+  assert.equal(validateCommentaryLine('Rohit Sharma singles off Pat Cummins, ending innings.', makeBall({ runsBatter: 1, over: 5, batter: 'Rohit Sharma', bowler: 'Pat Cummins' })), false);
 });
 
 test('router handles 429 Retry-After, timeout, malformed output, and quota isolation', async () => {
@@ -439,6 +440,21 @@ test('Ask handles ties, zero balls, unsupported scopes, prompt injection, and su
   assert.match(top, /Yashasvi Jaiswal/);
   assert.match(await ai.ask(db, 'demo', 'How many fours?'), /2/);
   assert.match(await ai.ask(db, 'demo', 'Most wickets?'), /No wickets/);
+  assert.match(await ai.ask(db, 'demo', 'Which batsman racked up the most runs so far?'), /Rohit Sharma/);
+
+  // Advance to 2nd innings and verify 1st-innings queries answer from stored match data.
+  await db.execute(sql`
+    UPDATE matches SET current_innings=2, target=9, next_seq=4, state='{"runs":6,"wickets":0,"legalBalls":1,"striker":1,"partner":2,"freeHit":false}' WHERE id='demo'
+  `);
+  await db.execute(sql`
+    INSERT INTO balls(match_id,seq,loop_number,innings,over_number,ball_in_over,is_legal,runs_batter,runs_extra,extra_type,is_wicket,wicket_type,batter,bowler,score,commentary)
+    VALUES ('demo',3,1,2,1,1,true,6,0,null,false,null,'Travis Head','Jasprit Bumrah','{"runs":6,"wickets":0,"legalBalls":1,"overs":"0.1","runRate":36}','Six')
+  `);
+  assert.match(await ai.ask(db, 'demo', 'Who was the top scorer in the 1st innings?'), /Rohit Sharma.*1st innings/);
+  assert.match(await ai.ask(db, 'demo', 'What was the first innings score?'), /8\/0 in 0\.2 overs/);
+  assert.match(await ai.ask(db, 'demo', 'How many fours in 1st innings?'), /2/);
+  assert.match(await ai.ask(db, 'demo', 'How many runs needed in the 1st innings?'), /can't answer/);
+  assert.match(await ai.ask(db, 'demo', 'Who is the top scorer?'), /Travis Head/);
 
   // Summary invalid output falls back cleanly with explicit template label and descriptive facts.
   const recap = await summarizeInnings(
@@ -466,7 +482,7 @@ test('Ask handles ties, zero balls, unsupported scopes, prompt injection, and su
             latencyMs: 5,
             text: JSON.stringify({
               highlights: [
-                'Rohit Sharma scored 4 runs off 1 ball to share the batting lead.',
+                'India reached 8/0 after Rohit Sharma scored 4 runs off 1 ball.',
                 'Over 1 produced 8 runs without losing a wicket.',
                 'Two fours powered 8 boundary runs across the innings.'
               ]
@@ -486,7 +502,7 @@ test('Ask handles ties, zero balls, unsupported scopes, prompt injection, and su
   );
   assert.equal(goodRecap.source, 'model');
   assert.equal(goodRecap.provider, 'good');
-  assert.equal(goodRecap.highlights[0], 'Rohit Sharma scored 4 runs off 1 ball to share the batting lead.');
+  assert.equal(goodRecap.highlights[0], 'India reached 8/0 after Rohit Sharma scored 4 runs off 1 ball.');
 
   const badRouter = createAiRouter({
     providers: {

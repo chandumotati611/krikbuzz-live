@@ -87,6 +87,12 @@ export async function summarizeInnings(
     WHERE match_id=${ball.matchId} AND loop_number=${ball.loop} AND innings=${ball.innings}
     ORDER BY seq
   `);
+  const { rows: matchRows } = await db.execute(sql`
+    SELECT team_a, team_b FROM matches WHERE id=${ball.matchId}
+  `);
+  const teamA = matchRows[0]?.team_a ? String(matchRows[0].team_a) : '';
+  const teamB = matchRows[0]?.team_b ? String(matchRows[0].team_b) : '';
+  const teamTokens = `${teamA} ${teamB}`.toLowerCase().split(/\s+/).filter(Boolean);
 
   const batting = new Map<string, { runs: number; balls: number; fours: number; sixes: number }>();
   const bowling = new Map<string, { wickets: number; runs: number; legalBalls: number }>();
@@ -211,6 +217,7 @@ export async function summarizeInnings(
   const allowedNames = new Set(
     [...batting.keys(), ...bowling.keys()]
       .flatMap(n => n.toLowerCase().split(/\s+/))
+      .concat(teamTokens)
       .concat([
         'innings',
         'over',

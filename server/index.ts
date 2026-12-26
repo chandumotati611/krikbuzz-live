@@ -26,4 +26,20 @@ const ai = createAiService({
 });
 const app = createApp(db, JWT_SECRET, shared?.publish ?? stream.publish, ai, shared?.limited);
 if (process.env.TRUST_PROXY === '1') app.set('trust proxy', 1);
-start(app, stream, Number(PORT || 4000), primary);
+const server = start(app, stream, Number(PORT || 4000), primary);
+
+let shuttingDown = false;
+function shutdown(signal: string) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[server] ${signal} received, shutting down`);
+  const force = setTimeout(() => process.exit(1), 8000);
+  force.unref();
+  server.close(() => {
+    shared?.close();
+    process.exit(0);
+  });
+  server.closeAllConnections?.();
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
